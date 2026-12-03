@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { bootAvd, buildLabel, crashLines, devRowShown, labelProblem, screenTexts } from '../scripts/check-release.mjs';
+import { bootAvd, buildLabel, crashLines, devRowShown, labelProblem, screenTexts, texts } from '../scripts/check-release.mjs';
 import { renderAll } from '../scripts/workflows.mjs';
 import full from './fixtures/full.json' with { type: 'json' };
 
@@ -54,6 +54,45 @@ describe('the release build check', () => {
     const xml = '<hierarchy><node text="Sign in with Google" content-desc="" /><node text="" content-desc="Privacy policy" />'
       + '<node text="Arabic I &amp; Qur&#10;anic" /><node text="a literal &amp;lt;" /></hierarchy>';
     expect(screenTexts(xml)).toEqual(['Sign in with Google', 'Privacy policy', 'Arabic I & Qur\nanic', 'a literal &lt;']);
+  });
+});
+
+describe('reading the screen', () => {
+  const savedPath = process.env.PATH;
+  const made = [];
+  afterEach(() => {
+    for (const directory of made.splice(0)) rmSync(directory, { recursive: true, force: true });
+    process.env.PATH = savedPath;
+  });
+
+  /** An adb whose `uiautomator dump` exits 0 and whose `cat` prints `dump`, or fails as a missing file does. */
+  function fakeAdb(dump) {
+    const directory = mkdtempSync(join(tmpdir(), 'ci-tools-dump-'));
+    made.push(directory);
+    const cat = dump === null
+      ? 'echo "cat: /sdcard/check-release.xml: No such file or directory" >&2; exit 1'
+      : `printf '%s' '${dump}'`;
+    writeFileSync(join(directory, 'adb'), [
+      '#!/bin/sh',
+      'case "$2" in',
+      '  uiautomator) echo "ERROR: could not get idle state."; exit 0 ;;',
+      `  cat) ${cat} ;;`,
+      'esac',
+      'exit 0',
+      '',
+    ].join('\n'));
+    chmodSync(join(directory, 'adb'), 0o755);
+    process.env.PATH = `${directory}:${savedPath}`;
+  }
+
+  it('answers null, to poll again, when uiautomator exits 0 but wrote no dump', () => {
+    fakeAdb(null);
+    expect(texts()).toBeNull();
+  });
+
+  it('reads the texts of a dump that was written', () => {
+    fakeAdb('<hierarchy><node text="Sign in with Google" /></hierarchy>');
+    expect(texts()).toEqual(['Sign in with Google']);
   });
 });
 

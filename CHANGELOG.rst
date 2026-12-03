@@ -4,6 +4,11 @@ Changelog
 Unreleased
 ----------
 
+- ``check-release`` polls again when ``uiautomator dump`` exits 0 without
+  writing its file, which it does while a cold-starting window never goes
+  idle. The read of the missing file ended the whole check instead:
+  Kanban's v0.28.0 ``release --ship`` stopped there, with the bundle already
+  on Play (#58).
 - ``render-manual`` refuses a manual where a list item would print as part
   of the paragraph before it, naming each one. Its renderer is
   python-markdown, which, unlike CommonMark and so GitHub, needs a blank
