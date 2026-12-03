@@ -9,6 +9,7 @@ import { config } from '../lib/config.mjs';
 import { buildAab } from './build-aab.mjs';
 import { WEB_EXPORT, buildWeb, exportedScripts } from './build-web.mjs';
 import { checkWebPush } from './check-web-push.mjs';
+import { commitRuns } from './lib/runs.mjs';
 import { BUILD_ENV_FILE, dsnProblem } from './lib/sentry.mjs';
 
 const command = (program, args, options = {}) => execFileSync(program, args, { maxBuffer: 64 * 1024 * 1024, ...options });
@@ -184,8 +185,8 @@ function resolveBuild(platform = 'web') {
     || !['push', 'workflow_dispatch'].includes(run.event) || !/^[a-f0-9]{40}$/.test(run.head_sha)) {
     throw new Error(`Choose a successful ${platform === 'web' ? 'Web' : 'Android'} build from this repository main branch`);
   }
-  const checks = api(`repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${run.head_sha}&status=completed&per_page=50`);
-  if (!checks.workflow_runs.some((check) => check.conclusion === 'success' && ['push', 'workflow_dispatch'].includes(check.event))) {
+  const checks = commitRuns(api, repo, run.head_sha, 'ci.yml');
+  if (!checks.some((check) => check.conclusion === 'success' && ['push', 'workflow_dispatch'].includes(check.event))) {
     throw new Error('CI must pass on the exact build commit before deployment');
   }
   appendFileSync(required('GITHUB_OUTPUT'), `sha=${run.head_sha}\nrun_id=${id}\n`);

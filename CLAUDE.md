@@ -78,10 +78,17 @@ fine.
   Dependabot reads `.github/workflows/` and `workflows/` but not a partial,
   and the apps leave `github-actions` out of their own Dependabot
   (`check-app`); `ciWorkflows.test.mjs` holds both.
+- **A run is found by its commit's check runs or by its id, never by a
+  filtered listing.** `gh run list --commit/--status/--event` and
+  `actions/workflows/<file>/runs?head_sha=…&status=…` trailed the runs by
+  6 to 18 minutes and refused commits that had passed (#60).
+  `scripts/lib/runs.mjs` (`commitRuns`) finds a commit's runs; a dispatch
+  takes its run's id from the dispatch's own answer
+  (`return_run_details`). Jobs that call it need `checks: read`.
 - **`scripts/lib/` is shared code, not commands.** `sabeel-ci` runs only
   `scripts/*.{mjs,sh}`; `load-build-env.sh` and `ios-simulator.sh` are
-  sourced, `release-access.mjs`, `sentry.mjs`, `emulator-flag.mjs` and
-  `ci-sdk.mjs` are imported, and
+  sourced, `release-access.mjs`, `sentry.mjs`, `emulator-flag.mjs`,
+  `ci-sdk.mjs` and `runs.mjs` are imported, and
   `render-manual.py` is run by `render-manual.sh`, and `lib/films/tts.py` and
   `asr_check.py` by `films`, all with `uv run --script` (their dependencies
   are pinned inline, PEP 723). Nothing before `npm ci` runs them.

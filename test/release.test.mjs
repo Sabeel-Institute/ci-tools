@@ -206,14 +206,17 @@ describe('release, step 1: the release pull request', () => {
 });
 
 const REPO = '--repo Sabeel-Institute/example';
-const PUBLISH_RUNS = `gh run list ${REPO} --workflow android-publish.yml --event workflow_dispatch --json databaseId --limit 10`;
-/** Publish Android dispatched with `flag`, found as run `id` among those listed `lists` times after, and watched. */
-const publishAndroid = (flag, id, lists = 1) => [
-  PUBLISH_RUNS,
-  `gh workflow run android-publish.yml ${REPO} --ref main -f build_run_id=41 -f publish=${flag}`,
-  ...Array(lists).fill(PUBLISH_RUNS),
-  `gh run watch ${id} ${REPO} --exit-status --interval 30`,
+const API = 'gh api repos/Sabeel-Institute/example';
+/** How ship finds `sha`'s runs: its check runs, the head_sha listing, then each run read by id (#60). */
+const commitRuns = (sha, ids = [41, 99, 60]) => [
+  `${API}/commits/${sha}/check-runs?per_page=100`,
+  `${API}/actions/runs?head_sha=${sha}&per_page=100`,
+  ...ids.map((id) => `${API}/actions/runs/${id}`),
 ];
+const DISPATCH = (flag) => 'gh api --method POST repos/Sabeel-Institute/example/actions/workflows/android-publish.yml/dispatches'
+  + ` -f ref=main -f inputs[build_run_id]=41 -f inputs[publish]=${flag} -F return_run_details=true --jq .workflow_run_id`;
+/** Publish Android dispatched with `flag`, and the run the dispatch answered with, `id`, watched. */
+const publishAndroid = (flag, id) => [DISPATCH(flag), `gh run watch ${id} ${REPO} --exit-status --interval 30`];
 /** Each recorded call, with ship's scratch directory as <out>. */
 const shipped = (test) => test.said().map((call) => call.replace(/ \S*\/release-v0\.2\.1-\w+\//g, ' <out>/'));
 
@@ -230,7 +233,7 @@ describe('release, step 2: --ship', () => {
     expect(shipped(test)).toEqual([
       'sabeel-ci deploy-notes 0.2.1 --title',
       'sabeel-ci deploy-notes 0.2.1',
-      `gh run list ${REPO} --workflow android.yml --branch main --commit ${sha} --json databaseId,status,conclusion,event --limit 5`,
+      ...commitRuns(sha),
       ...publishAndroid(false, 51),
       ...publishAndroid(true, 52),
       'sabeel-ci play-apk <out>/sabeel-example-universal.apk',
@@ -238,7 +241,7 @@ describe('release, step 2: --ship', () => {
       `gh release view v0.2.1 ${REPO} --json isDraft`,
       `gh release create v0.2.1 ${REPO} --draft --target ${sha} --title v0.2.1 — Faster sign-in --notes-file <out>/notes.md <out>/sabeel-example-universal.apk docs/USER-MANUAL.pdf`,
       `gh release edit v0.2.1 ${REPO} --draft=false`,
-      `gh run list ${REPO} --workflow web.yml --commit ${sha} --status success --json databaseId --limit 1`,
+      ...commitRuns(sha),
     ]);
     // Nothing on this machine builds, signs or uploads anything: Play gets CI's bundle, and the APK is Play's.
     expect(test.said().some((call) => /build-aab|build-info|publish-play|gradlew|apksigner|keytool/.test(call))).toBe(false);
@@ -262,16 +265,28 @@ describe('release, step 2: --ship', () => {
     expect(said.indexOf(`gh release delete v0.2.1 ${REPO} --yes`)).toBe(said.findIndex((call) => call.startsWith('gh release create')) - 1);
   });
 
-  it('watches the run its dispatch started, not the check run GitHub still lists newest', () => {
+  it.each([
+    ['its check runs, while the head_sha listing lags', 'checks'],
+    ['the head_sha listing, while no check run names them', 'listing'],
+  ])("finds the commit's runs through %s", (_, source) => {
     const test = fixture();
     const sha = test.merged('0.2.1');
-    const result = test.run(['--ship'], { PUBLISH_LAG: '1' });
+    const result = test.run(['--ship'], { LISTED_BY: source });
     expect(result.stderr).toBe('');
     expect(result.status).toBe(0);
-    expect(shipped(test).slice(3, 13)).toEqual([...publishAndroid(false, 51, 2), ...publishAndroid(true, 52, 2)]);
-    expect(test.said()).not.toContain(`gh run watch 50 ${REPO} --exit-status --interval 30`);
-    expect(shipped(test)[2]).toContain(sha);
-  }, 30_000);
+    expect(shipped(test).slice(2, 7)).toEqual(commitRuns(sha));
+    expect(result.stdout).toContain('-f build_run_id=99 -f deploy=true');
+  });
+
+  it("stops when the dispatch does not name its run, and does not start another", () => {
+    const test = fixture();
+    test.merged('0.2.1');
+    const result = test.run(['--ship'], { DISPATCH_ANSWER: '' });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/Publish Android was started, but GitHub did not say which run it is \(it answered ""\)\.\n {4}Find it in the repository's Actions tab and watch it there; do not start another, which would check the bundle again\./);
+    expect(test.said().filter((call) => call.includes('/dispatches'))).toEqual([DISPATCH(false)]);
+    expect(test.said().filter((call) => call.startsWith('gh run watch') || call.startsWith('gh release'))).toEqual([]);
+  });
 
   it('waits for the Android build still going, then publishes its bundle', () => {
     const test = fixture();
@@ -282,7 +297,7 @@ describe('release, step 2: --ship', () => {
     expect(result.stdout).toContain('Waiting for the Android build of');
     const said = test.said();
     expect(said.indexOf('gh run watch 41 --repo Sabeel-Institute/example --exit-status --interval 30'))
-      .toBeLessThan(said.findIndex((call) => call.startsWith('gh workflow run android-publish.yml')));
+      .toBeLessThan(said.findIndex((call) => call.includes('/dispatches')));
   });
 
   it.each([
@@ -341,7 +356,7 @@ describe('release, step 2: --ship', () => {
     const result = test.run(['--ship'], env);
     expect(result.status).toBe(1);
     expect(result.stderr).toMatch(message);
-    expect(test.said().filter((call) => call.endsWith('publish=true') || call.startsWith('gh release'))).toEqual([]);
+    expect(test.said().filter((call) => call.includes('inputs[publish]=true') || call.startsWith('gh release'))).toEqual([]);
   });
 
   it.each([

@@ -4,6 +4,16 @@ Changelog
 Unreleased
 ----------
 
+- ``release --ship``, ``ci-functions require-ci`` and ``ci-platform
+  resolve-build``/``resolve-android-build`` find a commit's runs through its
+  check runs and the unfiltered ``head_sha`` listing, then read each run by
+  id (``scripts/lib/runs.mjs``). The filtered listings they read trailed the
+  runs by 6 to 18 minutes on 2026-12-02, refusing commits that had passed
+  and reporting a started Publish Android missing (#60). Ship takes the
+  Publish Android run from the dispatch's answer (``return_run_details``)
+  and waits up to 20 minutes for an Android build to appear. Deploy Web,
+  Publish Android and Deploy Functions gain ``checks: read``: re-render
+  (``npx sabeel-ci workflows``) with the pin.
 - ``check-release`` polls again when ``uiautomator dump`` exits 0 without
   writing its file, which it does while a cold-starting window never goes
   idle. The read of the missing file ended the whole check instead:

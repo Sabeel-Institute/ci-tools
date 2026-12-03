@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from '../lib/config.mjs';
 import { emulatorProject, ports } from '../lib/ports.mjs';
+import { LISTING_LAG, commitRuns } from './lib/runs.mjs';
 
 /**
  * The guards around a functions deploy, the same from a terminal as from
@@ -149,9 +150,13 @@ function loadEndpoints({ build = true } = {}) {
 function requireCi() {
   const sha = process.env.GITHUB_SHA ?? output('git', ['rev-parse', 'HEAD']);
   const repository = process.env.GITHUB_REPOSITORY ?? output('gh', ['repo', 'view', '--json', 'nameWithOwner', '-q', '.nameWithOwner']);
-  const count = Number(output('gh', ['api', `repos/${repository}/actions/workflows/ci.yml/runs?head_sha=${sha}&status=success&per_page=1`,
-    '--jq', '.total_count']));
-  if (!(count > 0)) throw new Error(`CI has not passed on ${sha.slice(0, 7)}; deploy only a commit CI has passed`);
+  const runs = commitRuns((path) => JSON.parse(output('gh', ['api', path])), repository, sha, 'ci.yml');
+  if (!runs.some((check) => check.conclusion === 'success')) {
+    const going = runs.find((check) => check.status !== 'completed');
+    throw new Error(going ? `CI is still running on ${sha.slice(0, 7)} (run ${going.id}); deploy once it has passed`
+      : runs.length ? `CI has not passed on ${sha.slice(0, 7)}; deploy only a commit CI has passed`
+        : `No CI run of ${sha.slice(0, 7)} was found. ${LISTING_LAG}; deploy only a commit CI has passed`);
+  }
   console.log(`CI passed on ${sha.slice(0, 7)}`);
 }
 

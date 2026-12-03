@@ -15,6 +15,7 @@ on:
 permissions:
   contents: read
   actions: read
+  checks: read
   id-token: write
 
 concurrency:
@@ -33,6 +34,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
     env:
       BUILD_RUN_ID: ${{ inputs.build_run_id }}
     steps:

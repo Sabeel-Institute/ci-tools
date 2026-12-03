@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { androidIdentity, buildNumber, versionCode, versionProblems } from '../lib/version.mjs';
+import { LISTING_LAG, commitRuns } from './lib/runs.mjs';
 
 /**
  * Release an app, the same way for every app, in two steps, because main takes
@@ -277,32 +278,39 @@ function runState(repository, id) {
   }
 }
 
+/** GitHub's REST answer for `path`. */
+const githubApi = (path) => JSON.parse(run('gh', ['api', path]));
+
+/** How long a run may take to show up anywhere GitHub lists it (#60). */
+const LISTING_WAIT_MS = 20 * 60_000;
+
 /**
  * The Android workflow's run that built `sha` from main, once it has passed:
- * its bundle is the one Play gets. Waits for a run still going; a merge
- * starts one, which can take a minute to appear.
+ * its bundle is the one Play gets. Waits for a run still going, and for one
+ * GitHub has yet to show: a merge starts one.
  */
 function androidBuild(repository, sha) {
-  for (let attempt = 0; attempt < 20; attempt++) {
-    const runs = JSON.parse(run('gh', ['run', 'list', '--repo', repository, '--workflow', 'android.yml', '--branch', 'main',
-      '--commit', sha, '--json', 'databaseId,status,conclusion,event', '--limit', '5']))
-      .filter((build) => ['push', 'workflow_dispatch'].includes(build.event));
+  for (const deadline = Date.now() + LISTING_WAIT_MS; ;) {
+    const runs = commitRuns(githubApi, repository, sha, 'android.yml')
+      .filter((build) => build.head_branch === 'main' && ['push', 'workflow_dispatch'].includes(build.event));
     const passed = runs.find((build) => build.conclusion === 'success');
-    if (passed) return passed.databaseId;
+    if (passed) return passed.id;
     const going = runs.find((build) => build.status !== 'completed');
     if (going) {
-      console.log(`Waiting for the Android build of ${sha.slice(0, 7)} (run ${going.databaseId}), whose bundle Play gets…`);
-      if (watched(repository, going.databaseId)) return going.databaseId;
+      console.log(`Waiting for the Android build of ${sha.slice(0, 7)} (run ${going.id}), whose bundle Play gets…`);
+      if (watched(repository, going.id)) return going.id;
     }
     if (runs.length) {
-      const failed = (going ?? runs[0]).databaseId;
+      const failed = (going ?? runs[0]).id;
       throw new Error(`The Android build of ${sha.slice(0, 7)} did not pass (run ${failed}), and Play gets only a bundle that did.\n`
         + `    Rerun it (gh run rerun ${failed} --repo ${repository} --failed), then ship again.`);
     }
+    if (Date.now() > deadline) {
+      throw new Error(`No Android build of ${sha.slice(0, 7)} on main appeared in 20 minutes. ${LISTING_LAG}; if there is none, start it and ship again:\n`
+        + `    gh workflow run android.yml --repo ${repository} --ref main`);
+    }
     sleep(30_000);
   }
-  throw new Error(`The Android workflow has not built ${sha.slice(0, 7)}. Start it, then ship again:\n`
-    + `    gh workflow run android.yml --repo ${repository} --ref main`);
 }
 
 /** Whether v<version> is a draft GitHub release, as a failed ship leaves one; a draft has no tag. */
@@ -318,30 +326,25 @@ function draftRelease(repository, version) {
 /**
  * Publish Android on CI's bundle from Android run `id`: with `publish`
  * false it checks the bundle and Play's permission and uploads nothing.
- * Returns whether the run passed.
+ * Returns whether the run passed. The dispatch answers with the run it
+ * started, so no listing is read: one that lagged named a check run that had
+ * ended as this one, or none at all while the upload ran (#60).
  */
 function publishAndroid(repository, id, publish) {
-  const listed = () => JSON.parse(run('gh', ['run', 'list', '--repo', repository, '--workflow', 'android-publish.yml',
-    '--event', 'workflow_dispatch', '--json', 'databaseId', '--limit', '10'])).map((started) => started.databaseId);
-  // This dispatch's run is the one GitHub had not listed before it. The check
-  // run that ended moments ago stays the newest until GitHub lists this one,
-  // and watching it would go on to Play before the upload.
-  const before = new Set(listed());
-  run('gh', ['workflow', 'run', 'android-publish.yml', '--repo', repository, '--ref', 'main',
-    '-f', `build_run_id=${id}`, '-f', `publish=${publish}`]);
-  for (let attempt = 0; attempt < 24; attempt++) {
-    const dispatched = listed().find((started) => !before.has(started));
-    if (dispatched) return watched(repository, dispatched);
-    sleep(5_000);
+  const started = run('gh', ['api', '--method', 'POST', `repos/${repository}/actions/workflows/android-publish.yml/dispatches`,
+    '-f', 'ref=main', '-f', `inputs[build_run_id]=${id}`, '-f', `inputs[publish]=${publish}`, '-F', 'return_run_details=true',
+    '--jq', '.workflow_run_id']).trim();
+  if (!/^\d+$/.test(started)) {
+    throw new Error(`Publish Android was started, but GitHub did not say which run it is (it answered "${started}").\n`
+      + `    Find it in the repository's Actions tab and watch it there; do not start another, which would ${publish ? 'upload' : 'check'} the bundle again.`);
   }
-  throw new Error('Publish Android was started but no run of it appeared; see the repository\'s Actions tab.');
+  return watched(repository, Number(started));
 }
 
 /** The Web workflow's successful run for `sha`, or null. */
 function webBuild(repository, sha) {
   try {
-    return JSON.parse(run('gh', ['run', 'list', '--repo', repository, '--workflow', 'web.yml', '--commit', sha, '--status', 'success', '--json', 'databaseId', '--limit', '1'],
-      { stdio: ['ignore', 'pipe', 'ignore'] }))[0]?.databaseId ?? null;
+    return commitRuns(githubApi, repository, sha, 'web.yml').find((build) => build.conclusion === 'success')?.id ?? null;
   } catch {
     return null;
   }
