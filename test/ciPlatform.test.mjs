@@ -31,19 +31,28 @@ function fixture() {
       PATH: `${join(directory, 'bin')}:${process.env.PATH}`, ...env,
     },
   });
+  // GitHub as resolve-build reads it: build run 456, and CI's run 900 on its
+  // commit, named by a check run while the head_sha listing lags (#60).
+  // Run 901 is another workflow's on the same commit, which passed.
   const api = (successfulCI = true) => {
     put('responses.json', JSON.stringify({
       run: { workflow_id: 789, status: 'completed', conclusion: 'success', head_branch: 'main',
         head_repository: { id: 123 }, event: 'push', head_sha: commit },
       workflow: { id: 789 },
-      checks: { workflow_runs: [{ conclusion: successfulCI ? 'success' : 'failure', event: 'push',
-        head_branch: 'main', head_repository: { id: 123 } }] },
+      checks: { check_runs: [900, 901].map((id) => ({ app: { slug: 'github-actions' },
+        details_url: `https://github.com/Sabeel-Institute/test/actions/runs/${id}/job/1` })) },
+      listing: { workflow_runs: [] },
+      900: { id: 900, path: '.github/workflows/ci.yml', head_sha: commit, status: 'completed',
+        conclusion: successfulCI ? 'success' : 'failure', event: 'push' },
+      901: { id: 901, path: '.github/workflows/web.yml', head_sha: commit, status: 'completed', conclusion: 'success', event: 'push' },
     }));
     put('bin/gh', `#!/usr/bin/env node
 const fs = require('node:fs');
 const data = JSON.parse(fs.readFileSync('responses.json', 'utf8'));
 const path = process.argv[3];
-process.stdout.write(JSON.stringify(path.includes('ci.yml/runs') ? data.checks : path.endsWith('.yml') ? data.workflow : data.run));
+const id = /actions\\/runs\\/(\\d+)$/.exec(path)?.[1];
+process.stdout.write(JSON.stringify(path.includes('/check-runs') ? data.checks : path.includes('head_sha=') ? data.listing
+  : path.endsWith('.yml') ? data.workflow : id === '456' ? data.run : data[id]));
 `, 0o700);
   };
   put('bin/git', `#!/usr/bin/env node\nprocess.stdout.write('${commit}');\n`, 0o700);
