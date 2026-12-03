@@ -153,15 +153,21 @@ async function device(out) {
   }
 }
 
-function texts() {
+/**
+ * What the screen says, or null when there is no dump this time, so the caller
+ * polls again. `uiautomator dump` can exit 0 without writing the file (when the
+ * window never goes idle, as in a cold start on a software-rendered AVD), so the
+ * read is inside the `try` too: outside it, that ended the whole release check.
+ */
+export function texts() {
   adb('shell', 'rm', '-f', '/sdcard/check-release.xml');
   try {
     adb('shell', 'uiautomator', 'dump', '/sdcard/check-release.xml');
+    const xml = adb('shell', 'cat', '/sdcard/check-release.xml');
+    return xml.includes('<hierarchy') ? screenTexts(xml) : null;
   } catch {
     return null;
   }
-  const xml = adb('shell', 'cat', '/sdcard/check-release.xml');
-  return xml.includes('<hierarchy') ? screenTexts(xml) : null;
 }
 
 async function launch(pkg, round, out, expected) {
