@@ -23,21 +23,32 @@ import { fileURLToPath } from 'node:url';
  * autolinking and the native code of every linked package. Two things it
  * cannot see are added: `app/Podfile.lock` for iOS, which pins the pods from
  * outside node_modules, and the recipe below. Runs after `npm ci`.
+ *
+ * It leaves out the version and the iOS build number (`SourceSkips`'
+ * ExpoConfigVersions): a release writes nothing else, and a debug app loads
+ * its JavaScript, the version label included, from Metro. A release's pull
+ * request and its commit on main reuse the kept builds instead of compiling
+ * each platform again for a number.
  */
 
 /** Raise one when native-build (debug) or ci-premerge's compile (release) changes what it makes. */
 export const RECIPES = { debug: 1, release: 1 };
 export const PLATFORMS = ['android', 'ios'];
 
-/** The fingerprint options for one kind of build on one platform; paths are under app/. */
-export function fingerprintOptions(kind, platform) {
+/**
+ * The fingerprint options for one kind of build on one platform; paths are
+ * under app/. `skips` is @expo/fingerprint's SourceSkips.
+ */
+export function fingerprintOptions(kind, platform, skips) {
   if (!(kind in RECIPES)) throw new Error(`no build kind "${kind}"; the kinds are ${Object.keys(RECIPES).join(', ')}`);
   if (!PLATFORMS.includes(platform)) throw new Error(`no platform "${platform}"`);
   const extraSources = [{
     type: 'contents', id: 'ci-tools:recipe', contents: `${kind} ${platform} ${RECIPES[kind]}`, reasons: ['ci-tools recipe'],
   }];
   if (platform === 'ios') extraSources.push({ type: 'file', filePath: 'Podfile.lock', reasons: ['app/Podfile.lock'] });
-  return { platforms: [platform], extraSources, silent: true };
+  // Its default skip, and the versions.
+  const sourceSkips = skips.PackageJsonAndroidAndIosScriptsIfNotContainRun | skips.ExpoConfigVersions;
+  return { platforms: [platform], extraSources, sourceSkips, silent: true };
 }
 
 export const cacheKey = (kind, platform, hash) => `native-${kind}-${platform}-${hash}`;
@@ -48,9 +59,9 @@ async function main(args) {
     console.error(`usage: sabeel-ci native-fingerprint ${Object.keys(RECIPES).join('|')}`);
     process.exit(2);
   }
-  const { createFingerprintAsync } = createRequire(resolve('app/package.json'))('@expo/fingerprint');
+  const { createFingerprintAsync, SourceSkips } = createRequire(resolve('app/package.json'))('@expo/fingerprint');
   for (const platform of PLATFORMS) {
-    const { hash, sources } = await createFingerprintAsync(resolve('app'), fingerprintOptions(kind, platform));
+    const { hash, sources } = await createFingerprintAsync(resolve('app'), fingerprintOptions(kind, platform, SourceSkips));
     const key = cacheKey(kind, platform, hash);
     console.log(`${platform}: ${key} (${sources.length} sources)`);
     if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `${platform}=${key}\n`);

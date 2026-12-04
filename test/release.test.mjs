@@ -208,7 +208,7 @@ describe('release, step 1: the release pull request', () => {
 const REPO = '--repo Sabeel-Institute/example';
 const API = 'gh api repos/Sabeel-Institute/example';
 /** How ship finds `sha`'s runs: its check runs, the head_sha listing, then each run read by id (#60). */
-const commitRuns = (sha, ids = [41, 99, 60]) => [
+const commitRuns = (sha, ids = [41, 70, 99, 60]) => [
   `${API}/commits/${sha}/check-runs?per_page=100`,
   `${API}/actions/runs?head_sha=${sha}&per_page=100`,
   ...ids.map((id) => `${API}/actions/runs/${id}`),
@@ -233,6 +233,8 @@ describe('release, step 2: --ship', () => {
     expect(shipped(test)).toEqual([
       'sabeel-ci deploy-notes 0.2.1 --title',
       'sabeel-ci deploy-notes 0.2.1',
+      ...commitRuns(sha),
+      `${API}/actions/runs/70/jobs?per_page=100`,
       ...commitRuns(sha),
       ...publishAndroid(false, 51),
       ...publishAndroid(true, 52),
@@ -274,7 +276,7 @@ describe('release, step 2: --ship', () => {
     const result = test.run(['--ship'], { LISTED_BY: source });
     expect(result.stderr).toBe('');
     expect(result.status).toBe(0);
-    expect(shipped(test).slice(2, 7)).toEqual(commitRuns(sha));
+    expect(shipped(test).slice(2, 8)).toEqual(commitRuns(sha));
     expect(result.stdout).toContain('-f build_run_id=99 -f deploy=true');
   });
 
@@ -286,6 +288,42 @@ describe('release, step 2: --ship', () => {
     expect(result.stderr).toMatch(/Publish Android was started, but GitHub did not say which run it is \(it answered ""\)\.\n {4}Find it in the repository's Actions tab and watch it there; do not start another, which would check the bundle again\./);
     expect(test.said().filter((call) => call.includes('/dispatches'))).toEqual([DISPATCH(false)]);
     expect(test.said().filter((call) => call.startsWith('gh run watch') || call.startsWith('gh release'))).toEqual([]);
+  });
+
+  it('ships only a commit whose iPhone flows passed on main, before anything reaches Play', () => {
+    const test = fixture();
+    test.merged('0.2.1');
+    const result = test.run(['--ship']);
+    expect(result.stdout).toMatch(/The iPhone flows passed on \w{7} \(Native run 70\)\./);
+    const said = test.said();
+    expect(said.indexOf(`${API}/actions/runs/70/jobs?per_page=100`)).toBeLessThan(said.findIndex((call) => call.includes('/dispatches')));
+  });
+
+  it.each([
+    ['failed', { NATIVE_IOS: 'failure' }, /The iPhone flows on \w{7} ended failure \(Native run 70\), and a release ships only a commit whose iPhone flows passed on main\.\n[\s\S]*gh run rerun 70 --repo Sabeel-Institute\/example --failed/],
+    ['were skipped', { NATIVE_IOS: 'skipped' }, /The iPhone flows on \w{7} ended skipped \(Native run 70\)/],
+    ['never ran', { NATIVE_IOS: 'absent' }, /The iPhone flows on \w{7} did not run \(Native run 70\)/],
+    ['are still going and then fail', { NATIVE_RUNS: JSON.stringify([{ databaseId: 70, status: 'in_progress', conclusion: '', event: 'push' }]), NATIVE_IOS: 'failure' },
+      /The iPhone flows on \w{7} ended failure \(Native run 70\)/],
+  ])('stops before Play when the iPhone flows %s', (_, env, message) => {
+    const test = fixture();
+    test.merged('0.2.1');
+    const result = test.run(['--ship'], env);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(message);
+    expect(test.said().filter((call) => call.includes('/dispatches') || call.startsWith('gh release'))).toEqual([]);
+  });
+
+  it('waits for iPhone flows still going, then ships', () => {
+    const test = fixture();
+    test.merged('0.2.1');
+    const result = test.run(['--ship'], { NATIVE_RUNS: JSON.stringify([{ databaseId: 70, status: 'in_progress', conclusion: '', event: 'push' }]) });
+    expect(result.stderr).toBe('');
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('Waiting for the iPhone flows on');
+    const said = test.said();
+    expect(said.indexOf('gh run watch 70 --repo Sabeel-Institute/example --exit-status --interval 30'))
+      .toBeLessThan(said.findIndex((call) => call.includes('/dispatches')));
   });
 
   it('waits for the Android build still going, then publishes its bundle', () => {

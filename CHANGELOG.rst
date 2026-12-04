@@ -4,6 +4,37 @@ Changelog
 Unreleased
 ----------
 
+- The iPhone flows gate a release instead of every pull request (the CI
+  retrospective of 2026-12-04: they were the critical path of nearly every
+  commit, a median 33 minutes against Android's 13, behind macOS queues of
+  up to 44). Native runs them on every main push, and on a pull request only
+  when its iOS key is not kept or it carries the ``ios`` label (adding it
+  starts them); the ``native`` check requires them exactly then.
+  ``release --ship`` refuses a commit whose ``ios`` job on main did not pass,
+  waiting for one still going, before anything reaches Play. Native no
+  longer runs on release tags, and the iOS workflow builds only by hand:
+  both repeated work main had done. Re-render (``npx sabeel-ci workflows``)
+  with the pin, and create the ``ios`` label.
+- ``native-e2e`` runs a failed flow once more on its own, with any flow a
+  run that ended early never reached, before failing; one that passes then
+  is reported flaky (``shots/native/flaky.txt`` and a job warning). This
+  replaces the two whole-suite reruns for ``pullTransaction`` and a lost iOS
+  driver. Native takes ``platform`` (both, android, ios) when started by
+  hand, to try one flow on one phone. ``native-e2e`` refuses a ``--build``
+  inside ``shots/native/``, which each run clears before installing.
+- Native's and its partials' steps have time limits of their own (setup 5
+  to 15 minutes, builds 35 and 45, flows 25 and 65), so a hung step fails in
+  minutes: hangs of 47 to 89 minutes ran to the job's limit this week.
+  Installing Chromium on a Mac gives up after 5 minutes a try.
+- ``native-fingerprint`` leaves the version and the iOS build number out
+  (``ExpoConfigVersions``), and ``docs-only`` reports a release's own pull
+  request as ``release-only``, on which Native skips both platforms: release
+  pull requests rebuilt the iPhone's debug app for the version alone.
+- ``check-app`` requires an app's Dependabot to ignore every dependency in
+  ``/functions``, whose lock ``sync-functions-lock`` generates: Dependabot's
+  security updates opened pull requests against it alone, which always
+  failed.
+
 - ``release --ship``, ``ci-functions require-ci`` and ``ci-platform
   resolve-build``/``resolve-android-build`` find a commit's runs through its
   check runs and the unfiltered ``head_sha`` listing, then read each run by

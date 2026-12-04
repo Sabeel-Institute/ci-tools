@@ -28,7 +28,7 @@ root, the directory holding `ci-tools.json`.
 
 | Command | What it does |
 |---|---|
-| `check-app` | The app meets what these tools assume: a valid `ci-tools.json`; the rendered workflows unchanged; signing secrets read only inside the `release-build` environment and every release checking its owner first, in the app's own workflows too; `.gitignore` covering the files CI writes from secrets, the build stamp and `functions/.secret.local` (never committed); no `github-actions` entry in the app's `.github/dependabot.yml`; identifiers the pre-merge fixtures accept; the version written only in `app/app.json` (Gradle derives Android's; the iOS build number and the manual's version line agree) and a deploy-log entry for it; the emulator ports and project in `firebase.json`, `app/src/env.ts` and `packages/shared` in step with `ci-tools.json`, no port stated in `scripts/` or `package.json`, and no other emulator project named there, in `firebase.json`, `.firebaserc` or `functions/.env*`; `functions/package.json` depending on `@google-cloud/functions-framework` and `functions/package-lock.json` in step with it; the Firebase app config committed (`app/google-services.json`, the identical `app/android/app/google-services.json`, `app/GoogleService-Info.plist`), naming the app's package, bundle id and `.firebaserc` project, since no secret writes it; Sentry set up as "Sentry" below says; the web push key committed as `VAPID_PUBLIC_KEY` in `app/src/firebase-config.ts`, a P-256 public key; the Hosting site with its predeploy, `.firebaserc`, the Android manifest's notification channel, the google-services plugin, release signing and the ignored key files, as the app contract under "ci-tools.json" says |
+| `check-app` | The app meets what these tools assume: a valid `ci-tools.json`; the rendered workflows unchanged; signing secrets read only inside the `release-build` environment and every release checking its owner first, in the app's own workflows too; `.gitignore` covering the files CI writes from secrets, the build stamp and `functions/.secret.local` (never committed); no `github-actions` entry in the app's `.github/dependabot.yml`, and one for `/functions` ignoring every dependency; identifiers the pre-merge fixtures accept; the version written only in `app/app.json` (Gradle derives Android's; the iOS build number and the manual's version line agree) and a deploy-log entry for it; the emulator ports and project in `firebase.json`, `app/src/env.ts` and `packages/shared` in step with `ci-tools.json`, no port stated in `scripts/` or `package.json`, and no other emulator project named there, in `firebase.json`, `.firebaserc` or `functions/.env*`; `functions/package.json` depending on `@google-cloud/functions-framework` and `functions/package-lock.json` in step with it; the Firebase app config committed (`app/google-services.json`, the identical `app/android/app/google-services.json`, `app/GoogleService-Info.plist`), naming the app's package, bundle id and `.firebaserc` project, since no secret writes it; Sentry set up as "Sentry" below says; the web push key committed as `VAPID_PUBLIC_KEY` in `app/src/firebase-config.ts`, a P-256 public key; the Hosting site with its predeploy, `.firebaserc`, the Android manifest's notification channel, the google-services plugin, release signing and the ignored key files, as the app contract under "ci-tools.json" says |
 | `workflows [--check]` | Render `workflows/*.yml` into `.github/workflows/`, or fail on any difference |
 
 ### Builds and their checks
@@ -48,6 +48,11 @@ root, the directory holding `ci-tools.json`.
 ### Dependency updates
 
 Dependabot updates `package.json` files and the root lock, and nothing else.
+`functions/package-lock.json` is generated from the root lock, so an app's
+`.github/dependabot.yml` has an npm entry for `/functions` that ignores every
+dependency (`check-app` fails without it): Dependabot's security updates read
+every lock in the repository, and its pull requests against that lock alone
+fail as drift.
 A pull request of its that moves a functions dependency or a native package
 needs the rest before CI passes, each one a commit on its branch:
 
@@ -65,7 +70,7 @@ the pre-merge SDK check names it with the `npm install` that takes it.
 |---|---|
 | `release <X.Y.Z> [--notes <entry.md>] [--dry-run]` | Open the release pull request from origin/main: the version, the iOS build number, the manual (its version line and PDF, through `render-manual`) and the deploy-log entry |
 | `render-manual` | `docs/USER-MANUAL.md` to `docs/USER-MANUAL.pdf` with Chrome: a cover with the Sabeel logo (`app/assets/logo.png`), `app.json`'s name less "Sabeel Institute" or "Sabeel", its version and this month; refuses a manual whose "*For app version X.Y.Z · <Month YYYY>*" line names another version, or where a list item would print as part of the paragraph before it (the renderer is python-markdown, which, unlike GitHub, needs a blank line before a list item that follows a paragraph line). Screenshot pairs are a `<div class="pair">` of a `figure.ph` (phone, first) and a `figure.wd` (computer), printed side by side with the phone on the left; images relative to `docs/`. Python (`scripts/lib/render-manual.py`, PEP 723), run with `uv run --script`; needs `uv` and `google-chrome` |
-| `release --ship` | On main once the owner has merged it, building and signing nothing here: wait for the Android workflow's build of the commit and refuse one that failed; have Publish Android check CI's bundle and Play's permission, then upload it to Play internal testing; fetch the universal APK Play signs from it (`play-apk`) and cold-start it; last, the GitHub release (the tag) with that APK and the manual |
+| `release --ship` | On main once the owner has merged it, building and signing nothing here: wait for the Native workflow's iPhone flows on the commit and refuse it unless they passed; wait for the Android workflow's build of the commit and refuse one that failed; have Publish Android check CI's bundle and Play's permission, then upload it to Play internal testing; fetch the universal APK Play signs from it (`play-apk`) and cold-start it; last, the GitHub release (the tag) with that APK and the manual |
 | `play-apk <out.apk>` | The universal APK Play generated from the published bundle of `app.json`'s version, signed exactly as Play installs it; refuses any signer but `release.appSigningCertificate`, and an APK carrying Play's installer check (automatic protection must be off in Play Console). Lists and downloads only |
 | `publish-play --check\|--internal` | The release bundle to Play internal testing: refuses one not signed with a release key, not HEAD's clean commit or not `app.json`'s version; uploads a draft and completes it only once Play signs the APKs phones install with `release.appSigningCertificate`. `--check` runs the gates and proves the Play permission |
 | `check-ios-config` | The iOS configuration that otherwise fails at upload, review or runtime: the plist against `app.json` and the Firebase project, plugins, export compliance, version and build number, icon, the native Sentry DSN, privacy manifest |
@@ -85,7 +90,7 @@ the pre-merge SDK check names it with the `npm install` that takes it.
 | `ci-functions health` | Every callable in production answers for itself; the Health workflow runs it every half hour |
 | `ci-functions warm` | Every callable on the local emulators, once, so each function's worker is up; `native-e2e` runs it after the seed |
 | `ci-premerge <task>` | Pull-request builds with no secrets: `sdk`, `backend`, `prepare`, `bundles` (the production JavaScript of both phones, through Hermes), `android`, `ios` |
-| `docs-only` | Whether a pull request changes documentation alone ("Documentation-only pull requests" below) |
+| `docs-only` | Whether a pull request changes documentation alone, and whether it is a release's own ("Documentation-only pull requests" below) |
 | `native-fingerprint debug\|release` | Each platform's cache key: the Expo fingerprint of the native inputs its debug build (`debug`) or release build (`release`) compiles ("Native builds in CI" below) |
 | `ci-android-sdk` | The Android SDK packages Gradle needs, with retries |
 | `ci-avd` | Boot an emulator on a GitHub runner |
@@ -103,7 +108,7 @@ the pre-merge SDK check names it with the `npm install` that takes it.
 | `jdk21` | The home of a JDK 21 or later, for the emulators (`SABEEL_JDK21_HOME`, `~/opt/jdk-21`, `JAVA_HOME`, `java`) |
 | `emulator headless\|window\|list\|shot <name>\|kill [serial]` | This machine's AVD (`tb_emu`, or `SABEEL_AVD`): boot it, without KVM in software; refuses to boot it twice and names who runs it |
 | `check-release <aab>` | Five cold starts of a release bundle on an emulator |
-| `native-e2e [--ios] [--build <dir>] [--seed <script>] [--clean-status-bar] [flow]` | The Maestro flows in `maestro/` against the debug build in `<dir>` (from `native-build`), or one it builds, and the app's emulators, seeded by `scripts/seed-emulators.mjs` or `<script>`, on the one booted Android device or an iPhone simulator (`IOS_SIMULATOR` names the model, such as `iPhone 17 Pro Max`); `--clean-status-bar` shows 9:41 with full signal and battery, for store screenshots, and puts the status bar back after; screenshots, Maestro's report and the logs in `shots/native/`, `resources.log` among them: memory, swap, disk, load and the largest processes every 20 s, also printed to the job's log in CI, where a runner shut down for running out of memory cannot lose it. Retries once only for React Native's debug-only `pullTransaction` crash and a lost iOS driver. Copies the flows' shared steps from ci-tools' `maestro/` into `maestro/ci-tools/` (ignored by Git) for each run |
+| `native-e2e [--ios] [--build <dir>] [--seed <script>] [--clean-status-bar] [flow]` | The Maestro flows in `maestro/` against the debug build in `<dir>` (from `native-build`), or one it builds, and the app's emulators, seeded by `scripts/seed-emulators.mjs` or `<script>`, on the one booted Android device or an iPhone simulator (`IOS_SIMULATOR` names the model, such as `iPhone 17 Pro Max`); `--clean-status-bar` shows 9:41 with full signal and battery, for store screenshots, and puts the status bar back after; screenshots, Maestro's report and the logs in `shots/native/`, `resources.log` among them: memory, swap, disk, load and the largest processes every 20 s, also printed to the job's log in CI, where a runner shut down for running out of memory cannot lose it. A flow that fails runs once more on its own, with the flows a run that ended early never reached; one that passes then is named flaky (`shots/native/flaky.txt`, and a warning on the GitHub job), and the run passes. The second try's report and screens are in `report-retry.xml` and `retry/`. A `--build` inside `shots/native/`, which each run clears, is refused. Copies the flows' shared steps from ci-tools' `maestro/` into `maestro/ci-tools/` (ignored by Git) for each run |
 | `install-maestro` | Maestro at a checksum-pinned version; prints its bin directory |
 | `ios-boot` | Start booting the iPhone simulator `native-build` and `native-e2e` use, and return at once: the Native workflow's first iOS step, so the eleven minutes a new simulator keeps a CI Mac busy pass under the setup |
 | `native-build android\|ios <dir>` | The debug app the flows install: `<dir>/app-debug.apk` for the Android emulator, or `<dir>/<App>.app` for the iOS simulator (macOS) |
@@ -302,13 +307,31 @@ autolinking, the native code of every linked package and, for iOS,
 - **Native** keeps each platform's debug build in the Actions cache under
   its key. A commit whose key is kept, on main or earlier in the same pull
   request, runs the flows on that build; a new key builds (`native-build`)
-  and keeps the build before the flows run. On a main push the iOS job runs
-  only for a key not kept yet.
+  and keeps the build before the flows run. The version is no native input
+  (`ExpoConfigVersions`), so a release reuses the builds its code ran on.
 - **Pre-merge Builds** records the key of each release build that compiled,
   on main and in the pull request. A platform whose key is recorded skips its
   native compile, and the gate accepts that skip only on the fingerprint
   job's word; the `javascript` job compiles both phones' JavaScript through
   Hermes on every run, the half of a release build every commit can change.
+
+**Where the phones run.** Android's flows gate every pull request. The
+iPhone's gate a release: they run on every main push, and `release --ship`
+refuses a commit whose iPhone flows did not pass there. A pull request runs
+them as well when its iOS key is not kept (a native dependency moved), or
+when it carries the `ios` label, which starts them when added; the `native`
+check then requires them. A release tag runs nothing, since its commit ran
+on main, and the iOS workflow builds only by hand. Every setup step and each
+platform's flows have a time limit of their own, so a hung step fails in
+minutes, not at the job's limit.
+
+**Trying a fix to a flow.** A failed flow runs once more by itself before
+the run fails (`native-e2e`), so a tap that lost a race costs one flow's
+time, not a whole run. To try a change to a flow on one platform:
+
+```sh
+gh workflow run native.yml --ref <branch> -f platform=ios -f flows=maestro/<flow>.yaml
+```
 
 The iOS job starts the simulator's boot first (`ios-boot`), and
 `native-e2e` waits for the Mac's one-minute load average to fall under 60
@@ -358,6 +381,12 @@ on every pull request, as its lint reads every Markdown file and unit tests
 read the user manual. A path filter on the workflow would not do: a
 required check its workflow never ran stays pending, and the pull request
 cannot merge.
+
+A release's own pull request (`release X.Y.Z` opens it) changes
+documentation and `app/app.json`'s version and iOS build number alone:
+`docs-only` reports it as `release-only`, and Native skips both platforms
+on it as on documentation, since the flows ran on the code it releases and
+`release --ship` waits for the iPhone flows of the merged commit.
 
 Main's pushes run every job.
 
@@ -564,7 +593,9 @@ flowchart LR
   A["sabeel-ci release X.Y.Z<br/>--notes entry.md"] -- "release/vX.Y.Z" --> P[pull request]
   P -- "the owner merges" --> M[main]
   M --> C["Android workflow<br/>(signed bundle, five cold starts)"]
+  M --> N["Native workflow<br/>(the iPhone flows)"]
   M --> S["sabeel-ci release --ship"]
+  N -- "passed" --> S
   C -- "its bundle" --> S
   S -- "Publish Android" --> Y[Play internal testing]
   Y -- "the APK Play signs" --> S

@@ -202,9 +202,12 @@ require('node:fs').writeFileSync(${JSON.stringify(join(test.directory, 'sentry-c
     expect(deploy).not.toMatch(/^ {2}(push|pull_request|workflow_run):/m);
     expect(deploy).toContain('if: inputs.deploy');
     expect(deploy).toContain('default: false');
-    for (const name of ['android.yml', 'web.yml', 'ios.yml']) {
+    for (const name of ['android.yml', 'web.yml']) {
       expect(workflow(name)).toContain('branches: [main]');
     }
+    // Pre-merge compiles the iPhone's release build; TestFlight builds its own.
+    expect(workflow('ios.yml')).toMatch(/^on:\n {2}workflow_dispatch:\n/m);
+    expect(workflow('ios.yml')).not.toMatch(/^ {2}push:/m);
     expect(workflow('ios.yml')).toContain("if: github.event_name == 'workflow_dispatch' && inputs.testflight");
     expect(workflow('android.yml')).not.toMatch(/publish:play|publish-play|upload_to_play_store/);
     expect(workflow('android.yml')).toContain('packages: platform-tools');

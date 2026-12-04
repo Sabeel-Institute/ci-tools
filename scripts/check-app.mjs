@@ -545,6 +545,22 @@ export function problems(root = '.') {
       : [];
   });
   attempt(() => {
+    // functions/package-lock.json is sync-functions-lock's, from the root
+    // lock, which Dependabot's root updates move (the functions are a
+    // workspace). Dependabot's security updates read every lock it finds, so
+    // without an entry ignoring every dependency there it opens pull requests
+    // against that lock alone, which fail as drift.
+    if (!existsSync(join(root, 'functions', 'package-lock.json'))) return [];
+    const dependabot = readIf(root, '.github/dependabot.yml') ?? '';
+    const entries = dependabot.split(/\n(?=\s*-\s*package-ecosystem:)/).slice(1);
+    const functions = entries.find((entry) => /^\s*-\s*package-ecosystem:\s*["']?npm\b/.test(entry)
+      && /\n\s*directory:\s*["']?\/functions\/?["']?\s*\n/.test(`${entry}\n`));
+    return functions && /-\s*dependency-name:\s*["']\*["']\s*\n(?!\s*update-types:)/.test(`${functions}\n`)
+      ? []
+      : ['.github/dependabot.yml does not ignore every dependency in /functions, whose lock sync-functions-lock writes from the root\'s: '
+        + 'add an npm entry for directory /functions with ignore: [{dependency-name: "*"}]'];
+  });
+  attempt(() => {
     // native-e2e tells each flow the id of the build it installed, which
     // differs between Android's debug build and iOS. It seeds the emulators
     // for them with the app's one seed script.

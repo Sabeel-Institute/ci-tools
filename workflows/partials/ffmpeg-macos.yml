@@ -1,2 +1,3 @@
 - name: Install ffmpeg
+  timeout-minutes: 10
   run: brew install --quiet ffmpeg
