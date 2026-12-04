@@ -1,7 +1,8 @@
 // GitHub's CLI: records each call, with what a release would upload and the
 // pull request's body, and answers as GitHub would. The commit's runs are
-// the Android build 41 (ANDROID_RUNS replaces its list), the Web build 99 and
-// CI's run 60; its check runs name them all, and so does the head_sha
+// the Android build 41 (ANDROID_RUNS replaces its list), Native's run 70
+// (NATIVE_RUNS replaces its list; its iOS job ends as NATIVE_IOS says,
+// success by default), the Web build 99 and CI's run 60; its check runs name them all, and so does the head_sha
 // listing, unless LISTED_BY names the one source that does ("checks" or
 // "listing": the other lags, #60). Each Publish Android dispatch answers with
 // the next run from 51, or with DISPATCH_ANSWER when set; `run watch` fails for the runs FAIL_WATCH names, and `run view` says they
@@ -32,6 +33,8 @@ if (args[0] === 'pr' && args[1] === 'create') console.log('https://github.com/Sa
 const runs = () => [
   ...JSON.parse(process.env.ANDROID_RUNS ?? JSON.stringify([{ databaseId: 41, status: 'completed', conclusion: 'success', event: 'push' }]))
     .map((build) => ({ ...build, path: '.github/workflows/android.yml' })),
+  ...JSON.parse(process.env.NATIVE_RUNS ?? JSON.stringify([{ databaseId: 70, status: 'completed', conclusion: 'success', event: 'push' }]))
+    .map((flows) => ({ ...flows, path: '.github/workflows/native.yml' })),
   { databaseId: 99, status: 'completed', conclusion: 'success', event: 'push', path: '.github/workflows/web.yml' },
   { databaseId: 60, status: 'completed', conclusion: 'success', event: 'push', path: '.github/workflows/ci.yml' },
 ];
@@ -41,7 +44,14 @@ if (args[0] === 'api' && args[1] === '--method') {
 } else if (args[0] === 'api') {
   const [, sha] = /\/commits\/(\w+)\/check-runs/.exec(args[1]) ?? /head_sha=(\w+)/.exec(args[1]) ?? [];
   const id = /\/actions\/runs\/(\d+)$/.exec(args[1])?.[1];
-  if (args[1].includes('/check-runs')) {
+  const jobsOf = /\/actions\/runs\/(\d+)\/jobs/.exec(args[1])?.[1];
+  if (jobsOf) {
+    const ios = process.env.NATIVE_IOS ?? 'success';
+    console.log(JSON.stringify({ jobs: [
+      { name: 'android', status: 'completed', conclusion: 'success' },
+      ...(ios === 'absent' ? [] : [{ name: 'ios', status: 'completed', conclusion: ios }]),
+    ] }));
+  } else if (args[1].includes('/check-runs')) {
     const listed = process.env.LISTED_BY === 'listing' ? [] : runs();
     console.log(JSON.stringify({ check_runs: listed.map((build) => ({
       app: { slug: 'github-actions' }, details_url: `https://github.com/Sabeel-Institute/example/actions/runs/${build.databaseId}/job/7${build.databaseId}`,

@@ -1,2 +1,10 @@
+# Each try ends at five minutes (perl's alarm: macOS has no timeout(1)): a
+# download that stalled held an iOS job for 18 minutes.
 - name: Install Chromium for the seed
-  run: npx playwright install chromium
+  timeout-minutes: 12
+  run: |
+    for try in 1 2; do
+      perl -e 'alarm 300; exec @ARGV' npx --no playwright install chromium && exit 0
+      echo "Chromium's download did not finish (try $try)"; sleep 15
+    done
+    exit 1

@@ -31,9 +31,17 @@ set -euo pipefail
 # native.seedWeb says the seed drives the web app), calls every callable once
 # so the emulated functions are up (`ci-functions warm`), serves the JavaScript
 # from Metro on 8081 with EXPO_PUBLIC_USE_EMULATORS=1, and runs the flows.
-# Screenshots, Maestro's report and the logs land in shots/native/. It stops
+# Screenshots, Maestro's report and the logs land in shots/native/, which
+# each run clears first, so a --build directory there is refused. It stops
 # what it started; a held 8081 or web port is refused, since Metro's port is
 # shared with the sibling apps.
+#
+# A FLOW THAT FAILS RUNS ONCE MORE, ON ITS OWN, before the run fails: a tap
+# that lost a race with an animation, or a driver that dropped out on a busy
+# runner, then passes, and the run passes with the flow named as flaky (in
+# shots/native/flaky.txt and as a warning on the GitHub job). A broken screen
+# fails both times. Flows a run that ended early never reached run then too.
+# Both tries' reports and screens are kept (report.xml and retry/).
 
 usage="usage: sabeel-ci native-e2e [--ios] [--build <dir>] [--seed <script>] [--clean-status-bar] [flow]"
 PLATFORM=android
@@ -58,6 +66,9 @@ done
 FLOWS="${1:-maestro}"
 OUT="$PWD/shots/native"
 LOGS="$OUT/logs"
+case "$BUILD/" in
+  "$OUT"/*) echo "native-e2e: --build $BUILD is inside shots/native/, which each run clears before it installs; keep the build elsewhere" >&2; exit 2 ;;
+esac
 METRO_PORT=8081
 # `ports` reads ci-tools.json through its checks, so the settings below are sound.
 WEB_PORT=$(node "$CI_TOOLS/scripts/ports.mjs" web)
@@ -296,9 +307,11 @@ curl -sf -o /dev/null --max-time 600 \
   "http://127.0.0.1:${METRO_PORT}/.expo/.virtual-metro-entry.bundle?platform=${PLATFORM}&dev=true&minify=false" \
   || { echo "native-e2e: Metro could not bundle the app; see $LOGS/metro.log" >&2; exit 1; }
 
-run_flows() {
-  maestro ${DEVICE:+--device "$DEVICE"} test "$FLOWS" -e APP_ID="$APP_ID" \
-    --format junit --output "$OUT/report.xml" --test-output-dir "$OUT" &
+run_flows() { # run_flows <report> <screens dir> <flow>...
+  local report=$1 screens=$2
+  shift 2
+  maestro ${DEVICE:+--device "$DEVICE"} test "$@" -e APP_ID="$APP_ID" \
+    --format junit --output "$report" --test-output-dir "$screens" &
   MAESTRO_PID=$!
   local status=0
   wait "$MAESTRO_PID" || status=$?
@@ -335,37 +348,45 @@ if [ "$CLEAN_STATUS_BAR" = true ]; then
 fi
 rc=0
 [ "$PLATFORM" = ios ] || adb logcat -c
-run_flows || rc=$?
-if [ "$PLATFORM" = android ]; then
-  adb logcat -d >"$LOGS/logcat.txt" 2>&1 || true
-  # Debug builds only: React Native's renderer sometimes dies in
-  # MountingCoordinator::pullTransaction as the app loads from Metro (three
-  # times across the apps on 2026-10-21; never in a release build, which
-  # check-release cold-starts on every build). When that is the failure, the
-  # flows run once more and the first try's log is kept. Any other failure
-  # stands.
-  if [ "$rc" -ne 0 ] && grep -q 'MountingCoordinator::pullTransaction' "$LOGS/logcat.txt"; then
-    echo "native-e2e: the debug build hit React Native's pullTransaction crash; running the flows once more" >&2
-    mv "$LOGS/logcat.txt" "$LOGS/logcat-first-try.txt"
-    adb logcat -c
+run_flows "$OUT/report.xml" "$OUT" "$FLOWS" || rc=$?
+[ "$PLATFORM" = ios ] || adb logcat -d >"$LOGS/logcat.txt" 2>&1 || true
+if [ "$rc" -ne 0 ]; then
+  retry_list=$(node --input-type=module -e "
+    import { flowsToRetry } from '$CI_TOOLS/scripts/lib/maestro-report.mjs';
+    const flows = flowsToRetry(process.argv[1], process.argv[2]);
+    if (flows) process.stdout.write(flows.join('\\n'));" "$FLOWS" "$OUT/report.xml") || retry_list=''
+  if [ -n "$retry_list" ]; then
+    retry=()
+    while IFS= read -r flow; do retry+=("$flow"); done <<<"$retry_list"
+    echo "native-e2e: running once more, on their own: ${retry[*]}" >&2
+    maestro ${DEVICE:+--device "$DEVICE"} hierarchy >"$LOGS/hierarchy-at-first-failure.json" 2>/dev/null || true
+    if [ "$PLATFORM" = android ]; then
+      mv "$LOGS/logcat.txt" "$LOGS/logcat-first-try.txt"
+      adb logcat -c
+    fi
     rc=0
-    run_flows || rc=$?
-    adb logcat -d >"$LOGS/logcat.txt" 2>&1 || true
+    run_flows "$OUT/report-retry.xml" "$OUT/retry" "${retry[@]}" || rc=$?
+    [ "$PLATFORM" = ios ] || adb logcat -d >"$LOGS/logcat.txt" 2>&1 || true
+    flaky=$(node --input-type=module -e "
+      import { readFileSync } from 'node:fs';
+      import { flowResults } from '$CI_TOOLS/scripts/lib/maestro-report.mjs';
+      let xml = '';
+      try { xml = readFileSync(process.argv[1], 'utf8'); } catch {}
+      process.stdout.write(flowResults(xml).filter((r) => r.passed).map((r) => r.file).join('\\n'));" "$OUT/report-retry.xml") || flaky=''
+    if [ -n "$flaky" ]; then
+      printf '%s\n' "$flaky" >"$OUT/flaky.txt"
+      while IFS= read -r flow; do
+        echo "::warning title=Flaky flow::$flow failed, then passed when run again on its own. Its first try's screens are in shots/native/."
+      done <<<"$flaky"
+    fi
+    [ "$rc" -eq 0 ] || echo "native-e2e: failed on the second try too; this is not a lost race" >&2
+  else
+    echo "native-e2e: not running the flows again: the report does not say which failed" >&2
   fi
-else
-  # Maestro's iOS driver sometimes loses an element it is snapshotting while
-  # the screen changes, and reports the device unreachable: the driver failed,
-  # not the app. Run the flows once more when that is the failure.
-  if [ "$rc" -ne 0 ] && grep -q 'DeviceUnreachableException' "$OUT/report.xml" 2>/dev/null; then
-    echo "native-e2e: Maestro lost its iOS driver; running the flows once more" >&2
-    mv "$OUT/report.xml" "$OUT/report-first-try.xml"
-    rc=0
-    run_flows || rc=$?
-  fi
+fi
+if [ "$PLATFORM" = ios ] && [ "$rc" -ne 0 ]; then
   # Only for a failure: reading the simulator's log takes minutes (2 to 10 in CI).
-  if [ "$rc" -ne 0 ]; then
-    xcrun simctl spawn "$DEVICE" log show --last 30m --style compact 2>/dev/null | tail -n 20000 >"$LOGS/device.txt" || true
-  fi
+  xcrun simctl spawn "$DEVICE" log show --last 30m --style compact 2>/dev/null | tail -n 20000 >"$LOGS/device.txt" || true
 fi
 # What Maestro could see when the flows failed: the labels to match against.
 if [ "$rc" -ne 0 ]; then

@@ -61,7 +61,20 @@ fine.
   compiled.** Native's kept debug builds and Pre-merge's record of compiled
   release builds are keyed by `native-fingerprint`; a change to how either is
   built raises `RECIPES` there, and Pre-merge's gate accepts a skipped
-  platform only on the fingerprint job's word.
+  platform only on the fingerprint job's word. The version is left out of
+  the fingerprint (`ExpoConfigVersions`): a release must reuse the builds its
+  code ran on, and a native build never reads it in a way a flow can see.
+- **The iPhone flows gate a release, not a merge.** They run on every main
+  push, and `release --ship` refuses a commit whose `ios` job on main did not
+  pass (`iphoneFlows`). A pull request owes them only for an iOS key not kept
+  or with the `ios` label, and the `native` gate works that out from the same
+  facts the `ios` job's condition reads: change one, change both
+  (`docsOnly.test.mjs` runs the gate).
+- **A failed flow runs once more on its own, and only once.** `native-e2e`
+  reads Maestro's JUnit report (`scripts/lib/maestro-report.mjs`) for the
+  flows that failed or never ran; one that passes then is reported flaky,
+  never hidden. A broken screen fails twice. Do not add retries inside a
+  flow to the same end.
 - **Nothing heavy runs beside a newly booted iOS simulator.** It keeps a
   3-core CI Mac busy for about eleven minutes (load past 500, measured);
   the iOS job boots it first (`ios-boot`) and `native-e2e` waits for the
@@ -69,7 +82,9 @@ fine.
   boot was tried failed a seed, Maestro's driver or a callable.
 - **A documentation-only pull request skips only what a document cannot
   affect,** and only on the word of the `changes` job (`docs-only`): a
-  gate accepts a job skipped then and for no other reason. Quality always
+  gate accepts a job skipped then and for no other reason. A release's own
+  pull request (`release-only`: documentation and `app/app.json`'s version
+  fields alone) skips Native's flows the same way. Quality always
   runs, because lint and unit tests read Markdown and the manual. Widen
   `DOCUMENTATION` only for files nothing builds, tests or ships.
 - **Workflow files are rendered, never edited in an app.** `sabeel-ci workflows
@@ -77,7 +92,9 @@ fine.
 - **Actions are named in whole templates only, at one version everywhere.**
   Dependabot reads `.github/workflows/` and `workflows/` but not a partial,
   and the apps leave `github-actions` out of their own Dependabot
-  (`check-app`); `ciWorkflows.test.mjs` holds both.
+  (`check-app`); `ciWorkflows.test.mjs` holds both. Their Dependabot also
+  ignores every dependency in `/functions`, whose lock `sync-functions-lock`
+  generates (`check-app`).
 - **A run is found by its commit's check runs or by its id, never by a
   filtered listing.** `gh run list --commit/--status/--event` and
   `actions/workflows/<file>/runs?head_sha=…&status=…` trailed the runs by
@@ -88,7 +105,7 @@ fine.
 - **`scripts/lib/` is shared code, not commands.** `sabeel-ci` runs only
   `scripts/*.{mjs,sh}`; `load-build-env.sh` and `ios-simulator.sh` are
   sourced, `release-access.mjs`, `sentry.mjs`, `emulator-flag.mjs`,
-  `ci-sdk.mjs` and `runs.mjs` are imported, and
+  `ci-sdk.mjs`, `runs.mjs` and `maestro-report.mjs` are imported, and
   `render-manual.py` is run by `render-manual.sh`, and `lib/films/tts.py` and
   `asr_check.py` by `films`, all with `uv run --script` (their dependencies
   are pinned inline, PEP 723). Nothing before `npm ci` runs them.

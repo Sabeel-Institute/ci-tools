@@ -4,6 +4,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { debugAppId } from '../scripts/lib/android-app.mjs';
 import { RECIPES, cacheKey, fingerprintOptions } from '../scripts/native-fingerprint.mjs';
+
+/** @expo/fingerprint's SourceSkips flags, as far as the recipe reads them. */
+const SKIPS = { PackageJsonAndroidAndIosScriptsIfNotContainRun: 0b1000000, ExpoConfigVersions: 0b1 };
 import { renderAll } from '../scripts/workflows.mjs';
 import full from './fixtures/full.json' with { type: 'json' };
 import minimal from './fixtures/minimal.json' with { type: 'json' };
@@ -44,16 +47,30 @@ describe('the native flows', () => {
     expect(runner).toMatch(/ci-functions\.mjs" warm [^\n]*\\\n\s+\|\| \{ echo "native-e2e: the emulated functions did not all start/);
   });
 
-  it('run on every main push and release tag, all of them, and keep what they saw', () => {
-    expect(workflow).toMatch(/push:\n {4}branches: \[main\]\n {4}tags: \['v\*'\]/);
+  it('run on every main push, never a tag, all of them, and keep what they saw', () => {
+    // A release tag's commit ran on main already.
+    expect(workflow).toMatch(/push:\n {4}branches: \[main\]\n {2}pull_request:/);
+    expect(workflow).not.toContain('tags:');
     expect(workflow).toContain('run: sabeel-ci ci-avd');
     expect(workflow).toContain('run: sabeel-ci native-e2e --build ~/native-build ${SEED:+--seed "$SEED"} ${CLEAN_STATUS_BAR:+--clean-status-bar} "$FLOWS"\n');
     expect(workflow).toMatch(/if: always\(\)\n\s+uses: actions\/upload-artifact/);
     expect(workflow).toContain('path: shots/native/');
   });
 
-  it('run on the iOS simulator for release tags, pull requests and by hand, and on main only for a build not kept', () => {
-    expect(workflow).toMatch(/\n {2}ios:\n {4}needs: \[changes, fingerprint\]\n {4}if: needs\.changes\.outputs\.docs-only != 'true' && \(github\.event_name != 'push' \|\| startsWith\(github\.ref, 'refs\/tags\/v'\) \|\| needs\.fingerprint\.outputs\.ios-kept != 'true'\)\n/);
+  it('run on the iOS simulator on every main push, by hand unless asked for Android, and on a pull request only when labelled or not kept', () => {
+    expect(workflow).toContain(`
+  ios:
+    needs: [changes, fingerprint]
+    if: >-
+      needs.changes.outputs.docs-only != 'true' && needs.changes.outputs.release-only != 'true' && (
+        github.event_name == 'push' ||
+        (github.event_name == 'workflow_dispatch' && inputs.platform != 'android') ||
+        (github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'ios') || needs.fingerprint.outputs.ios-kept != 'true')))
+`);
+    expect(workflow).toMatch(/\n {2}android:\n {4}needs: \[changes, fingerprint\]\n {4}if: needs\.changes\.outputs\.docs-only != 'true' && needs\.changes\.outputs\.release-only != 'true' && inputs\.platform != 'ios'\n/);
+    // Adding the label starts them on the pull request's commit.
+    expect(workflow).toContain('types: [opened, synchronize, reopened, labeled]');
+    expect(workflow).toMatch(/\n {6}platform:\n {8}description: [^\n]+\n {8}type: choice\n {8}options: \[both, android, ios\]\n {8}default: both\n/);
     expect(workflow).toContain('runs-on: macos-');
     expect(workflow).toContain('run: sabeel-ci native-e2e --ios --build ~/native-build ${SEED:+--seed "$SEED"} ${CLEAN_STATUS_BAR:+--clean-status-bar} "$FLOWS"\n');
   });
@@ -64,7 +81,7 @@ describe('the native flows', () => {
     expect(fingerprint).toContain('run: sabeel-ci native-fingerprint debug');
     expect(fingerprint).toMatch(/lookup-only: true/);
     for (const [name, platform] of [['android', 'android'], ['ios', 'ios']]) {
-      const end = name === 'android' ? '\n  # On a main push' : '\n  # The check main';
+      const end = name === 'android' ? '\n  # Every main push' : '\n  # The check main';
       const job = workflow.slice(workflow.indexOf(`\n  ${name}:\n`), workflow.indexOf(end));
       expect(job).toContain('needs: [changes, fingerprint]');
       const at = (text) => job.indexOf(text);
@@ -77,10 +94,10 @@ describe('the native flows', () => {
       expect(job.match(/if: steps\.kept\.outputs\.cache-hit != 'true'\n/g).length).toBeGreaterThanOrEqual(2);
     }
     // The SDK packages are the build's: the emulator brings its own.
-    const android = workflow.slice(workflow.indexOf('\n  android:\n'), workflow.indexOf('\n  # On a main push'));
-    expect(android).toMatch(/if: steps\.kept\.outputs\.cache-hit != 'true'\n\s+run: sabeel-ci ci-android-sdk/);
+    const android = workflow.slice(workflow.indexOf('\n  android:\n'), workflow.indexOf('\n  # Every main push'));
+    expect(android).toMatch(/if: steps\.kept\.outputs\.cache-hit != 'true'\n\s+timeout-minutes: \d+\n\s+run: sabeel-ci ci-android-sdk/);
     // Gradle's cache is the build's too.
-    const java = android.match(/- name: JDK 21[^\n]*\n {8}if: steps\.kept\.outputs\.cache-hit (==|!=) 'true'\n {8}uses: actions\/setup-java@[^\n]+\n {8}with:\n(?: {10}[^\n]+\n)+/g);
+    const java = android.match(/- name: JDK 21[^\n]*\n {8}if: steps\.kept\.outputs\.cache-hit (==|!=) 'true'\n {8}timeout-minutes: \d+\n {8}uses: actions\/setup-java@[^\n]+\n {8}with:\n(?: {10}[^\n]+\n)+/g);
     expect(java).toHaveLength(2);
     expect(java.find((step) => step.includes("!= 'true'"))).toContain('cache: gradle');
     expect(java.find((step) => step.includes("== 'true'"))).not.toContain('cache:');
@@ -88,8 +105,10 @@ describe('the native flows', () => {
 
   it('key each build by its platform\'s fingerprint, the recipe and, for iOS, the pods the lock pins', () => {
     for (const kind of Object.keys(RECIPES)) {
-      const android = fingerprintOptions(kind, 'android');
-      const ios = fingerprintOptions(kind, 'ios');
+      const android = fingerprintOptions(kind, 'android', SKIPS);
+      const ios = fingerprintOptions(kind, 'ios', SKIPS);
+      // The version is no native input: a release reuses the builds its code ran on.
+      for (const options of [android, ios]) expect(options.sourceSkips).toBe(SKIPS.PackageJsonAndroidAndIosScriptsIfNotContainRun | SKIPS.ExpoConfigVersions);
       expect(android.platforms).toEqual(['android']);
       expect(ios.platforms).toEqual(['ios']);
       expect(android.extraSources).toContainEqual(expect.objectContaining({ id: 'ci-tools:recipe', contents: `${kind} android ${RECIPES[kind]}` }));
@@ -97,7 +116,7 @@ describe('the native flows', () => {
       expect(android.extraSources.some((source) => source.filePath === 'Podfile.lock')).toBe(false);
     }
     expect(cacheKey('debug', 'ios', 'abc')).toBe('native-debug-ios-abc');
-    expect(() => fingerprintOptions('profile', 'android')).toThrow(/no build kind/);
+    expect(() => fingerprintOptions('profile', 'android', SKIPS)).toThrow(/no build kind/);
     expect(() => fingerprintOptions('debug', 'web')).toThrow(/no platform/);
   });
 
@@ -130,7 +149,7 @@ describe('the native flows', () => {
   });
 
   it("read the iOS simulator's log only when a flow failed, since it takes minutes", () => {
-    expect(runner).toMatch(/if \[ "\$rc" -ne 0 \]; then\n\s+xcrun simctl spawn "\$DEVICE" log show/);
+    expect(runner).toMatch(/if \[ "\$PLATFORM" = ios \] && \[ "\$rc" -ne 0 \]; then\n(\s+#[^\n]*\n)*\s+xcrun simctl spawn "\$DEVICE" log show/);
     expect(runner.match(/log show/g)).toHaveLength(1);
   });
 
@@ -140,15 +159,16 @@ describe('the native flows', () => {
     expect(ios.indexOf('portrange.last=60999')).toBeLessThan(ios.indexOf('run: sabeel-ci native-e2e --ios'));
   });
 
-  it('run on every pull request to main and gate it on both platforms, failing closed', () => {
+  it('run on every pull request to main and gate it on the platforms it owes, failing closed', () => {
     // A path filter would leave the required check unreported, and the pull
     // request blocked, whenever it skipped the workflow.
-    expect(workflow).toMatch(/pull_request:\n {4}branches: \[main\]\n {2}workflow_dispatch:/);
+    expect(workflow).toMatch(/pull_request:\n {4}branches: \[main\]\n {4}types: \[[a-z, ]+\]\n {2}workflow_dispatch:/);
     expect(workflow).not.toContain('paths:');
     const gate = workflow.slice(workflow.indexOf('\n  native:\n'));
     expect(gate).toContain("if: always() && github.event_name == 'pull_request'");
     // How it treats each result: docsOnly.test.mjs runs it.
-    expect(gate).toContain('needs: [changes, android, ios]');
+    expect(gate).toContain('needs: [changes, fingerprint, android, ios]');
+    expect(gate).toContain('LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}');
   });
 
   it('start the web dev server and the media tools only for an app that needs them', () => {
@@ -205,7 +225,7 @@ describe('the native flows', () => {
     expect(runner).toMatch(/--seed\)\n[^\n]*\n\s+SEED=\$2; shift 2 ;;/);
     expect(runner).toContain('--clean-status-bar) CLEAN_STATUS_BAR=true; shift ;;');
     const at = (text) => runner.indexOf(text);
-    expect(at('status_bar clean\nfi')).toBeLessThan(at('run_flows || rc=$?'));
+    expect(at('status_bar clean\nfi')).toBeLessThan(at('run_flows "$OUT/report.xml" "$OUT" "$FLOWS" || rc=$?'));
     expect(runner).toContain('[ "${STATUS_BAR_SET:-}" != true ] || status_bar restore || true');
     expect(runner).toContain('-e command exit');
     expect(runner).toContain('xcrun simctl status_bar "$DEVICE" clear');
@@ -238,10 +258,22 @@ describe('the native flows', () => {
       .toBe('com.sabeelinstitute.example');
   });
 
-  it('retry only the two failures that are not the app: the debug renderer crash and a lost iOS driver', () => {
-    expect(runner.match(/run_flows \|\| rc=\$\?/g)).toHaveLength(3);
-    expect(runner).toContain("grep -q 'MountingCoordinator::pullTransaction' \"$LOGS/logcat.txt\"");
-    expect(runner).toContain("grep -q 'DeviceUnreachableException' \"$OUT/report.xml\"");
+  it('run each failed flow once more on its own, name it flaky when it passes then, and keep both tries', () => {
+    const at = (text) => runner.indexOf(text);
+    expect(runner.match(/run_flows "[^\n]*" \|\| rc=\$\?/g)).toEqual([
+      'run_flows "$OUT/report.xml" "$OUT" "$FLOWS" || rc=$?',
+      'run_flows "$OUT/report-retry.xml" "$OUT/retry" "${retry[@]}" || rc=$?',
+    ]);
+    expect(at('flowsToRetry(process.argv[1], process.argv[2])')).toBeLessThan(at('"$OUT/report-retry.xml" "$OUT/retry"'));
+    expect(at('mv "$LOGS/logcat.txt" "$LOGS/logcat-first-try.txt"')).toBeLessThan(at('"$OUT/report-retry.xml" "$OUT/retry"'));
+    expect(runner).toContain('printf \'%s\\n\' "$flaky" >"$OUT/flaky.txt"');
+    expect(runner).toContain('echo "::warning title=Flaky flow::$flow');
+    // The run's status is the second try's.
+    expect(runner.slice(at('"$OUT/report-retry.xml" "$OUT/retry"'))).not.toMatch(/rc=0/);
+  });
+
+  it('refuse a build kept where each run clears', () => {
+    expect(runner).toMatch(/case "\$BUILD\/" in\n\s+"\$OUT"\/\*\) echo "native-e2e: --build [^\n]+exit 2 ;;\nesac/);
   });
 
   it("keep the Firebase CLI's own logs, which say why a function failed to load", () => {

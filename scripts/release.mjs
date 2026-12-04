@@ -27,6 +27,11 @@ import { LISTING_LAG, commitRuns } from './lib/runs.mjs';
  * Step 2 releases the merged commit, without building or signing anything on
  * this machine:
  *
+ *  - first, the iPhone flows must have passed on that commit on main: the
+ *    Native workflow runs them on every main push, and pull requests gate on
+ *    Android's alone (most of them), so this is where an iPhone-only fault
+ *    stops a release. Step 2 waits for a run still going and refuses one
+ *    whose iOS job failed or did not run;
  *  - Play gets the bundle CI built from that commit: the Android workflow's,
  *    signed in its release-build environment, its gates passed (`build-aab`)
  *    and cold-started five times on an emulator. Step 2 waits for that run if
@@ -313,6 +318,40 @@ function androidBuild(repository, sha) {
   }
 }
 
+/**
+ * The Native workflow's run on main at `sha` whose iOS job, the iPhone
+ * flows, passed. Waits for a run still going; refuses one whose iOS job
+ * failed or was skipped, since pull requests mostly leave the iPhone to main.
+ */
+function iphoneFlows(repository, sha) {
+  for (const deadline = Date.now() + LISTING_WAIT_MS; ;) {
+    const runs = commitRuns(githubApi, repository, sha, 'native.yml')
+      .filter((flows) => flows.head_branch === 'main' && ['push', 'workflow_dispatch'].includes(flows.event));
+    const iosJob = (id) => githubApi(`repos/${repository}/actions/runs/${id}/jobs?per_page=100`).jobs.find((job) => job.name === 'ios');
+    const passed = runs.find((flows) => flows.status === 'completed' && iosJob(flows.id)?.conclusion === 'success');
+    if (passed) return passed.id;
+    const going = runs.find((flows) => flows.status !== 'completed');
+    if (going) {
+      console.log(`Waiting for the iPhone flows on ${sha.slice(0, 7)} (Native run ${going.id}); a release needs them passed…`);
+      watched(repository, going.id);
+      if (iosJob(going.id)?.conclusion === 'success') return going.id;
+    }
+    if (runs.length) {
+      const last = (going ?? runs[0]).id;
+      const job = iosJob(last);
+      throw new Error(`The iPhone flows on ${sha.slice(0, 7)} ${job ? `ended ${job.conclusion ?? job.status}` : 'did not run'} (Native run ${last}), `
+        + 'and a release ships only a commit whose iPhone flows passed on main.\n'
+        + `    Look at its screens (gh run download ${last} --repo ${repository}), fix what failed, or rerun it if the runner failed:\n`
+        + `    gh run rerun ${last} --repo ${repository} --failed`);
+    }
+    if (Date.now() > deadline) {
+      throw new Error(`No Native run on ${sha.slice(0, 7)} on main appeared in 20 minutes. ${LISTING_LAG}; if there is none, start it and ship again:\n`
+        + `    gh workflow run native.yml --repo ${repository} --ref main -f platform=ios`);
+    }
+    sleep(30_000);
+  }
+}
+
 /** Whether v<version> is a draft GitHub release, as a failed ship leaves one; a draft has no tag. */
 function draftRelease(repository, version) {
   try {
@@ -379,6 +418,8 @@ function ship() {
 
   const inherit = { stdio: 'inherit' };
   const out = mkdtempSync(join(tmpdir(), `release-v${version}-`));
+  const iphone = iphoneFlows(repository, sha);
+  console.log(`The iPhone flows passed on ${sha.slice(0, 7)} (Native run ${iphone}).`);
   const android = androidBuild(repository, sha);
   if (!publishAndroid(repository, android, false)) {
     throw new Error(`Publish Android's check of run ${android}'s bundle failed (above); nothing was tagged or uploaded.`);

@@ -62,10 +62,10 @@ describe('release access', () => {
       .toEqual(['web-deploy.yml job sourcemaps reads BUILD_ENV without entering the release-build environment']);
   });
 
-  it('builds iOS on main and sends it to TestFlight only from a manual run, after asking first', () => {
+  it('builds iOS by hand only, and sends it to TestFlight only from a manual run, after asking first', () => {
     const ios = renderAll(full).get('ios.yml');
     const { build, testflight } = jobs(ios);
-    expect(ios).toMatch(/^on:\n {2}push:\n {4}branches: \[main\]\n {2}workflow_dispatch:\n/m);
+    expect(ios).toMatch(/^on:\n {2}workflow_dispatch:\n/m);
     expect(testflight).toContain("    if: github.event_name == 'workflow_dispatch' && inputs.testflight\n");
     for (const job of [build, testflight]) expect(job).toMatch(/^ {4}environment: release-build$/m);
     expect(build).toContain('run: sabeel-ci build-ios\n');

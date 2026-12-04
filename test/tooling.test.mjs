@@ -86,6 +86,10 @@ const GOOGLE_SERVICES = {
 const PLIST = ({ bundle = 'com.sabeelinstitute.example', project = 'example-project' } = {}) => '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0">\n<dict>\n'
   + `\t<key>BUNDLE_ID</key>\n\t<string>${bundle}</string>\n\t<key>PROJECT_ID</key>\n\t<string>${project}</string>\n</dict>\n</plist>\n`;
 
+const DEPENDABOT_NPM = 'version: 2\nupdates:\n  - package-ecosystem: npm\n    directory: /\n';
+const DEPENDABOT_FUNCTIONS = '  - package-ecosystem: npm\n    directory: /functions\n    schedule:\n      interval: weekly\n    ignore:\n      - dependency-name: "*"\n';
+const DEPENDABOT = DEPENDABOT_NPM + DEPENDABOT_FUNCTIONS;
+
 /** An app repository that meets everything check-app asks. */
 function app() {
   const root = mkdtempSync(join(tmpdir(), 'ci-tools-app-'));
@@ -113,6 +117,7 @@ function app() {
   put('functions/package.json', { dependencies: FUNCTIONS_DEPENDENCIES, devDependencies: { b: '^2.0.0' } });
   put('functions/package-lock.json', { packages: { '': { dependencies: FUNCTIONS_DEPENDENCIES, devDependencies: { b: '^2.0.0' } } } });
   put('functions/.env.demo-sabeel-example', 'MEDIA_BUCKET=local\n');
+  put('.github/dependabot.yml', DEPENDABOT);
   for (const [name, text] of renderAll(full)) put(`.github/workflows/${name}`, text);
   put('firebase.json', { hosting: HOSTING, emulators: FIREBASE_EMULATORS });
   put('app/src/env.ts', ENV_TS);
@@ -573,13 +578,26 @@ describe('check-app', () => {
 
   it('reports an app whose own Dependabot updates the rendered workflows', () => {
     const { root, put } = app();
-    const npm = 'version: 2\nupdates:\n  - package-ecosystem: npm\n    directory: /\n';
-    put('.github/dependabot.yml', npm);
     expect(problems(root)).toEqual([]);
-    put('.github/dependabot.yml', `${npm}  - package-ecosystem: "github-actions"\n    directory: /\n`);
+    put('.github/dependabot.yml', `${DEPENDABOT}  - package-ecosystem: "github-actions"\n    directory: /\n`);
     expect(problems(root)).toEqual([
       '.github/dependabot.yml updates github-actions, but the workflows are rendered from ci-tools, whose Dependabot updates them: remove that entry',
     ]);
+  });
+
+  it("reports an app whose Dependabot would update the functions' generated lock", () => {
+    const { root, put } = app();
+    const problem = ['.github/dependabot.yml does not ignore every dependency in /functions, whose lock sync-functions-lock writes from the root\'s: '
+      + 'add an npm entry for directory /functions with ignore: [{dependency-name: "*"}]'];
+    put('.github/dependabot.yml', DEPENDABOT_NPM);
+    expect(problems(root)).toEqual(problem);
+    // Ignoring only some updates, or some other directory, leaves the security updates on.
+    put('.github/dependabot.yml', DEPENDABOT_NPM + DEPENDABOT_FUNCTIONS.replace('"*"\n', '"*"\n        update-types: ["version-update:semver-major"]\n'));
+    expect(problems(root)).toEqual(problem);
+    put('.github/dependabot.yml', DEPENDABOT_NPM + DEPENDABOT_FUNCTIONS.replace('/functions', '/app'));
+    expect(problems(root)).toEqual(problem);
+    put('.github/dependabot.yml', `version: 2\nupdates:\n${DEPENDABOT_FUNCTIONS.replace('/functions', '"/functions"')}${DEPENDABOT_NPM.replace('version: 2\nupdates:\n', '')}`);
+    expect(problems(root)).toEqual([]);
   });
 
   it('reports a flow that does not take its app from native-e2e, flows with no seed, and an unignored copy of the shared steps', () => {
