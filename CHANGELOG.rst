@@ -4,6 +4,13 @@ Changelog
 Unreleased
 ----------
 
+- ``play-promote`` puts a version testers have on Play's production track,
+  and ``app-store inspect|prepare|attach|submit`` takes its TestFlight build
+  to App Store review: the store steps of an LMS release, done by hand
+  through scratch scripts until now. ``play-promote`` validates and discards
+  its edit unless given ``--commit``; ``app-store`` never prints the review
+  account's password or the contact's phone and email.
+
 - The iPhone flows gate a release instead of every pull request (the CI
   retrospective of 2026-12-04: they were the critical path of nearly every
   commit, a median 33 minutes against Android's 13, behind macOS queues of
