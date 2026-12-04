@@ -200,7 +200,7 @@ export function playApi(token, packageName, request = fetch) {
 }
 
 /** Runs `work` in a fresh edit, which is discarded unless `work` commits it. */
-async function inEdit(api, work) {
+export async function inEdit(api, work) {
   const { id } = await api.call('POST', '/edits');
   if (!id) throw new Error('Play returned no edit');
   const edit = encodeURIComponent(id);
