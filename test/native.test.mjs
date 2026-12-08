@@ -221,6 +221,10 @@ describe('the native flows', () => {
     expect(runner).toMatch(/\[ -f "\$SEED" \] \|\| \{ echo "native-e2e: no \$SEED/);
   });
 
+  it('run the seed strict, so a step it skips fails the run there rather than a flow later', () => {
+    expect(runner).toMatch(/SEED_STRICT=1 node "\$SEED" >"\$LOGS\/seed\.log"/);
+  });
+
   it('take a seed and a clean status bar by hand, for store screenshots, and put the status bar back', () => {
     expect(runner).toMatch(/--seed\)\n[^\n]*\n\s+SEED=\$2; shift 2 ;;/);
     expect(runner).toContain('--clean-status-bar) CLEAN_STATUS_BAR=true; shift ;;');
