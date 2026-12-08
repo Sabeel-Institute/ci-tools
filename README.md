@@ -358,6 +358,18 @@ The screenshots are in the run's `native-ios-<sha>` and `native-<sha>`
 artifacts. Maestro runs only the flows directly in the directory it is
 given, so a `maestro/store/` of an app's own never runs with its tests.
 
+**The iPhone debug app, to download.** Native's iOS job uploads the debug
+build its flows run on, kept or new, as the `native-ios-app-<sha>` artifact
+(seven days): `<App>.app` for the arm64 simulator. It loads its JavaScript
+from Metro, so it runs wherever a simulator can reach Metro and the
+emulators, such as [agent-sim](https://github.com/Developing-Gamer/agent-sim)
+on a Linux machine:
+
+```sh
+gh run download <Native run> -n native-ios-app-<sha> -D /tmp/ios-app
+agent-sim install /tmp/ios-app/<App>.app
+```
+
 Every iOS build's pod install fetches React Native's prebuilt binaries, the
 debug and release tarballs of React Native core, its dependencies and Hermes
 (about 200 MB), from Maven Central, whose downloads to GitHub's runners can

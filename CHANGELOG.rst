@@ -4,6 +4,10 @@ Changelog
 Unreleased
 ----------
 
+- Native's iOS job uploads its debug app as the ``native-ios-app-<sha>``
+  artifact (seven days), kept or new, so it can run on an iPhone simulator
+  outside GitHub's Macs, such as agent-sim on Linux. Re-render with the pin.
+
 - ``play-promote`` puts a version testers have on Play's production track,
   and ``app-store inspect|prepare|attach|submit`` takes its TestFlight build
   to App Store review: the store steps of an LMS release, done by hand
