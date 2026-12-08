@@ -331,3 +331,18 @@ describe("React Native's prebuilt iOS binaries", () => {
     }
   });
 });
+
+describe("Native's iPhone debug app", () => {
+  const workflow = renderAll(full).get('native.yml');
+  const start = workflow.indexOf('\n  ios:\n');
+  const steps = workflow.slice(start, workflow.indexOf('\n  # The check main', start));
+  const at = steps.indexOf('- name: The debug app, to download\n');
+  const step = steps.slice(at, steps.indexOf('\n      - ', at + 1));
+
+  it('is a download of the build the flows run, kept or new, before they run', () => {
+    expect(at).toBeGreaterThan(steps.indexOf('- name: Keep the debug app for these native inputs\n'));
+    expect(at).toBeLessThan(steps.indexOf('run: sabeel-ci native-e2e --ios'));
+    expect(step).toMatch(/uses: actions\/upload-artifact@v\d+\n\s+with:\n\s+name: native-ios-app-\$\{\{ github\.sha \}\}\n\s+path: ~\/native-build\n/);
+    expect(step).not.toMatch(/\n\s+if:/);
+  });
+});
