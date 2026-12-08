@@ -277,7 +277,11 @@ if [ "$SEED_WEB" = true ]; then
       || { echo "native-e2e: Metro could not bundle the web app; see $LOGS/web.log" >&2; exit 1; }
   done
 fi
-E2E_BASE="http://127.0.0.1:${WEB_PORT}/" node "$SEED" >"$LOGS/seed.log" 2>&1 \
+# SEED_STRICT: a seed that skips a step it could not do (and carries on, which
+# suits a developer's partial seed) must fail instead. A skipped step surfaced
+# minutes later as a flow failing on data that was never written (Kanban #195:
+# a busy Mac timed out an upload, and the comment after it was never posted).
+E2E_BASE="http://127.0.0.1:${WEB_PORT}/" SEED_STRICT=1 node "$SEED" >"$LOGS/seed.log" 2>&1 \
   || { echo "native-e2e: the seed failed; see $LOGS/seed.log" >&2; exit 1; }
 # Every callable once, so each emulated function's worker is up before a flow
 # needs it: a first call can take longer than a flow waits (`ci-functions warm`).
