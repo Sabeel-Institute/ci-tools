@@ -4,6 +4,14 @@ Changelog
 Unreleased
 ----------
 
+- ``iphone-linux`` runs the iPhone debug app on an iPhone simulator on Linux
+  (agent-sim): ``doctor`` (the inotify limit, no Android emulator beside it,
+  memory), ``start`` (never reboots a running phone), ``app`` (Native's
+  artifact for a commit, installed), ``tap`` (refuses a disabled element,
+  taps again when the screen did not change), ``dismiss-toasts`` and
+  ``open`` (waits for the app before a deep link). The README's "An iPhone on
+  Linux" has the measured timings, resources and differences from a phone.
+
 - Native's iOS job uploads its debug app as the ``native-ios-app-<sha>``
   artifact (seven days), kept or new, so it can run on an iPhone simulator
   outside GitHub's Macs, such as agent-sim on Linux. Re-render with the pin.
