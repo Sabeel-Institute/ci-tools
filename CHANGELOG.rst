@@ -4,6 +4,11 @@ Changelog
 Unreleased
 ----------
 
+- ``films publish`` sends the films to a Firebase Hosting site or a
+  Cloudflare R2 bucket, as ``films.publish`` names (``firebase``, or ``r2``
+  with an optional ``prefix``); ``--only`` names films for R2. **Breaking:**
+  ``films.site`` is now ``films.publish.firebase``.
+
 - ``machine`` shows what runs on the machine, in every user's session,
   how much memory each holds, and whether an Android emulator, the iPhone
   or the narration may start now (``--json`` for a script). Every refusal

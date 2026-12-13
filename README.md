@@ -43,7 +43,7 @@ root, the directory holding `ci-tools.json`.
 | `check-text-sources` | No tracked source file holds a control byte that makes tools treat it as binary |
 | `icons` | Write `app/src/icons/glyphmap.json` and `icons.ttf` from `names.json`: the Material Icons glyphs the app names, cut from the `@expo/vector-icons` it installs (see "Icons" below) |
 | `preflight-metro` | Refuse to start Metro while another project's Metro holds port 8081 |
-| `films <lines\|tts\|asr\|record\|publish>` | The app's narrated help films: the narration rendered and checked, each film recorded on a phone and a computer, and the whole set published to the app's help site (see "Help films" below) |
+| `films <lines\|tts\|asr\|record\|publish>` | The app's narrated help films: the narration rendered and checked, each film recorded on a phone and a computer, and published to a Firebase Hosting site or a Cloudflare R2 bucket (see "Help films" below) |
 
 ### Dependency updates
 
@@ -143,7 +143,7 @@ Every key is checked; an unknown or misspelt one fails every command.
 | `emulators.base`, `.extras`, `.functionsWrapper` | The app's port block, its own extra ports and the command its Functions runs go through ("Emulator ports" below) |
 | `native.seedWeb` | The seed (`scripts/seed-emulators.mjs`) drives the web app: a web dev server runs on the app's `web` port for it, its address in `E2E_BASE` |
 | `native.reversePorts` | Ports the app reaches on this machine's `127.0.0.1`, which the Android emulator is given (`adb reverse`) |
-| `films.module`, `films.site`, `films.instruct` | The app's films module (relative to its root); the Firebase Hosting site its help films are served from, which `films publish` needs; how the narration speaks, when not `lib/films/tts.py`'s own way ("Help films" below) |
+| `films.module`, `films.publish`, `films.instruct` | The app's films module (relative to its root); where `films publish` sends them, `{ "firebase": "<site>" }` or `{ "r2": "<bucket>", "prefix": "help/" }`; how the narration speaks, when not `lib/films/tts.py`'s own way ("Help films" below) |
 | `release.appSigningCertificate` | The SHA-256 of the certificate Play signs installed APKs with (Play Console, App integrity), as Play Console prints it |
 
 Every app provides the npm scripts the CI workflow runs: `lint`, `typecheck`,
@@ -655,7 +655,7 @@ stock sets.
 ## Help films
 
 An app with narrated help films (More → Help) names its films module, and
-its help site, in `ci-tools.json`'s `films`. The narration (`films lines`,
+where they are published, in `ci-tools.json`'s `films`. The narration (`films lines`,
 `tts`, `asr`) needs only the module's `films`; recording and publishing need
 the rest. The module's default export holds what differs between the apps;
 `lib/films/record.mjs` holds what does not:
@@ -691,11 +691,18 @@ step has nothing to say or do. The commands run in order:
    normalised, as small H.264 + AAC MP4 with WebVTT captions. A step that
    fails leaves `.failed-<film>-<cut>.png` beside the films. The recorder
    refuses a WAV rendered from other words than its step's.
-4. `sabeel-ci films publish --from <dir>`: the whole set, both cuts and
-   captions, in one Hosting deploy to `films.site` (a deploy replaces the
-   site, so a missing file stops it before anything is sent), served to any
-   origin for the web's caption track, then each file fetched back and its
-   size compared.
+4. `sabeel-ci films publish --from <dir>`: both cuts of each film and
+   their captions, to `films.publish`. Every file asked for must be there,
+   or nothing is sent.
+   - `firebase`: the whole set in one Hosting deploy to that site (a deploy
+     replaces the site), served to any origin for the web's caption track,
+     then each file fetched back and its size compared.
+   - `r2`: one object a file under `prefix`, through wrangler signed in to
+     the bucket's Cloudflare account (`npx wrangler login`). The bucket is as
+     private as it is set up to be; the app serves its own links.
+     `--only film,film` sends just those films. A bucket has no deploy that
+     takes the set at once: a failed upload stops the run, and the files
+     before it are already replaced.
 
 The Python tools (`lib/films/tts.py`, `asr_check.py`) run with `uv run
 --script`, their dependencies pinned inline (PEP 723).
