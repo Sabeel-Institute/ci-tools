@@ -239,7 +239,7 @@ describe('films tts and asr', () => {
   });
 
   it('refuse an unknown flag, a flag of another task, or one without its value', () => {
-    for (const args of [['tts', '--wav', 'w', '--only', 'a'], ['asr', '--wav'], ['record', '--wav', 'w', '--out', 'o', '--user-override'], ['tts', '--wavs', 'w']]) {
+    for (const args of [['tts', '--wav', 'w', '--from', 'a'], ['asr', '--wav'], ['record', '--wav', 'w', '--out', 'o', '--user-override'], ['tts', '--wavs', 'w']]) {
       const m = machine();
       const result = app(m)(...args);
       expect(result.status).toBe(2);
@@ -248,12 +248,12 @@ describe('films tts and asr', () => {
     }
   });
 
-  it('record only with a whole films module, and publish only to a site', () => {
+  it('record only with a whole films module, and publish only where films.publish says', () => {
     const m = machine();
     expect(app(m)('record', '--wav', 'w', '--out', 'o').stderr).toContain('the films module exports no catalogue');
     const publish = app(m)('publish', '--from', 'f');
     expect(publish.status).toBe(2);
-    expect(publish.stderr).toContain('names no help site');
+    expect(publish.stderr).toContain('names nowhere to publish the films (films.publish)');
   });
 
   it('run beside them with --user-override', () => {
