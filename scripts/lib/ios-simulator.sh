@@ -3,7 +3,7 @@
 # the one built for is the one booted.
 
 # ios_simulator: the UDID of a booted iPhone simulator, else of the newest one
-# available. With IOS_SIMULATOR set to a model's name ("iPhone 17 Pro Max"),
+# available. With IOS_SIMULATOR set to a model's name ("iPhone 18 Pro Max"),
 # only that model, on the newest runtime that has it: store screenshots are
 # taken at the sizes of particular phones.
 ios_simulator() {

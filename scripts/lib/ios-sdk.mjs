@@ -11,9 +11,10 @@ import { fileURLToPath } from 'node:url';
  * UIKit stops an app linked against the iOS 27 SDK at its first scene unless
  * it adopts the scene life cycle (UIApplicationSceneManifest in Info.plist):
  * `_UIApplicationEvaluateRuntimeIssueForNoSceneLifecycleAdoption`, a crash
- * with no message. Linked against 26 it is a warning. GitHub's macOS runners
- * link against the Xcode they carry; x86Sim on Linux against the SDK it took
- * from the Xcode.xip it was given.
+ * with no message. Linked against 26 it is a warning. The Mac jobs link
+ * against the `xcode-27` image's Xcode; x86Sim on Linux against the SDK it
+ * took from the Xcode.xip it was given. An Expo SDK 57 app adopts the scene
+ * life cycle with expo-build-properties' `ios.enableSceneSupport`.
  */
 
 const LC_BUILD_VERSION = 0x32;
@@ -47,8 +48,7 @@ export function launchProblem(app) {
   if (Number(sdk.split('.')[0]) >= 27 && !plist.includes('UIApplicationSceneManifest')) {
     return `${basename(app)} is linked against the iOS ${sdk} SDK and does not adopt the scene life cycle `
       + '(no UIApplicationSceneManifest in its Info.plist), so iOS stops it as it opens. '
-      + 'Build against an iOS 26 SDK (x86sim dev setup sdk --xip <Xcode 26 .xip>), as the Native workflow does, '
-      + 'or move the app to the scene life cycle.';
+      + 'Turn on expo-build-properties\' ios.enableSceneSupport in app/app.json (Expo SDK 57), then build again.';
   }
   return null;
 }

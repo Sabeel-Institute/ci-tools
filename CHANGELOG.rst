@@ -4,6 +4,14 @@ Changelog
 Unreleased
 ----------
 
+- The Mac jobs run on GitHub's ``xcode-27`` image instead of ``macos-26``:
+  iPhone builds link against the iOS 27 SDK, which App Store Connect
+  requires from April 2027. An Expo SDK 57 app needs expo-build-properties'
+  ``ios.enableSceneSupport`` first, or iOS stops it as it opens;
+  ``native-build`` refuses such a build and says so. ``RECIPES`` is 2, so
+  no build linked against the iOS 26 SDK is reused. **Breaking** for an
+  app that has not turned on scene support.
+
 - ``scripts/lib/procs.sh`` holds what an app's ``scripts/dev.sh`` needs to
   start and stop its own jobs: ``dev_launch`` (a process group of its
   own, recorded in a pids file), ``dev_stop`` (exactly those groups, then

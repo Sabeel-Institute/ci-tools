@@ -73,7 +73,7 @@ describe('the native flows', () => {
     // Adding the label starts them on the pull request's commit.
     expect(workflow).toContain('types: [opened, synchronize, reopened, labeled]');
     expect(workflow).toMatch(/\n {6}platform:\n {8}description: [^\n]+\n {8}type: choice\n {8}options: \[both, android, ios\]\n {8}default: both\n/);
-    expect(workflow).toContain('runs-on: macos-');
+    expect(workflow).toContain('runs-on: xcode-27');
     expect(workflow).toContain('run: sabeel-ci native-e2e --ios --build ~/native-build ${SEED:+--seed "$SEED"} ${CLEAN_STATUS_BAR:+--clean-status-bar} "$FLOWS"\n');
   });
 

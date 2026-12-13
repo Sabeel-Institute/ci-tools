@@ -32,8 +32,12 @@ import { fileURLToPath } from 'node:url';
  * each platform again for a number.
  */
 
-/** Raise one when native-build (debug) or ci-premerge's compile (release) changes what it makes. */
-export const RECIPES = { debug: 1, release: 1 };
+/**
+ * Raise one when native-build (debug) or ci-premerge's compile (release)
+ * changes what it makes. 2: the Mac jobs moved to Xcode 27, so a kept iOS
+ * build linked against the iOS 26 SDK is never reused.
+ */
+export const RECIPES = { debug: 2, release: 2 };
 export const PLATFORMS = ['android', 'ios'];
 
 /**

@@ -112,7 +112,7 @@ the pre-merge SDK check names it with the `npm install` that takes it.
 | `jdk21` | The home of a JDK 21 or later, for the emulators (`SABEEL_JDK21_HOME`, `~/opt/jdk-21`, `JAVA_HOME`, `java`) |
 | `emulator headless\|window [--user-override] [--read-only]\|list\|shot <name>\|kill [serial]` | This machine's AVD (`tb_emu`, or `SABEEL_AVD`): boot it, without KVM in software. Refuses beside any Android emulator, an iPhone simulator or the films' narration, and names what runs and where it was started ("This machine" below); `list` names them all |
 | `check-release <aab>` | Five cold starts of a release bundle on an emulator |
-| `native-e2e [--ios] [--build <dir>] [--seed <script>] [--clean-status-bar] [flow]` | The Maestro flows in `maestro/` against the debug build in `<dir>` (from `native-build`), or one it builds, and the app's emulators, seeded by `scripts/seed-emulators.mjs` or `<script>` run with `SEED_STRICT=1` (a seed that skips a step it could not do must fail when that is set), on the one booted Android device or an iPhone simulator (`IOS_SIMULATOR` names the model, such as `iPhone 17 Pro Max`); `--clean-status-bar` shows 9:41 with full signal and battery, for store screenshots, and puts the status bar back after; screenshots, Maestro's report and the logs in `shots/native/`, `resources.log` among them: memory, swap, disk, load and the largest processes every 20 s, also printed to the job's log in CI, where a runner shut down for running out of memory cannot lose it. A flow that fails runs once more on its own, with the flows a run that ended early never reached; one that passes then is named flaky (`shots/native/flaky.txt`, and a warning on the GitHub job), and the run passes. The second try's report and screens are in `report-retry.xml` and `retry/`. A `--build` inside `shots/native/`, which each run clears, is refused. Copies the flows' shared steps from ci-tools' `maestro/` into `maestro/ci-tools/` (ignored by Git) for each run |
+| `native-e2e [--ios] [--build <dir>] [--seed <script>] [--clean-status-bar] [flow]` | The Maestro flows in `maestro/` against the debug build in `<dir>` (from `native-build`), or one it builds, and the app's emulators, seeded by `scripts/seed-emulators.mjs` or `<script>` run with `SEED_STRICT=1` (a seed that skips a step it could not do must fail when that is set), on the one booted Android device or an iPhone simulator (`IOS_SIMULATOR` names the model, such as `iPhone 18 Pro Max`); `--clean-status-bar` shows 9:41 with full signal and battery, for store screenshots, and puts the status bar back after; screenshots, Maestro's report and the logs in `shots/native/`, `resources.log` among them: memory, swap, disk, load and the largest processes every 20 s, also printed to the job's log in CI, where a runner shut down for running out of memory cannot lose it. A flow that fails runs once more on its own, with the flows a run that ended early never reached; one that passes then is named flaky (`shots/native/flaky.txt`, and a warning on the GitHub job), and the run passes. The second try's report and screens are in `report-retry.xml` and `retry/`. A `--build` inside `shots/native/`, which each run clears, is refused. Copies the flows' shared steps from ci-tools' `maestro/` into `maestro/ci-tools/` (ignored by Git) for each run |
 | `install-maestro` | Maestro at a checksum-pinned version; prints its bin directory |
 | `ios-boot` | Start booting the iPhone simulator `native-build` and `native-e2e` use, and return at once: the Native workflow's first iOS step, so the eleven minutes a new simulator keeps a CI Mac busy pass under the setup |
 | `iphone-linux doctor\|start\|stop\|app\|tap\|dismiss-toasts\|open` | The debug app on an iPhone simulator on Linux (x86Sim) ("An iPhone on Linux" below); never beside an Android emulator or another iPhone ("This machine" below) |
@@ -320,6 +320,13 @@ autolinking, the native code of every linked package and, for iOS,
   job's word; the `javascript` job compiles both phones' JavaScript through
   Hermes on every run, the half of a release build every commit can change.
 
+**The Mac jobs** (Native's iPhone job, Pre-merge Builds' iOS compile and the
+iOS workflow) run on GitHub's `xcode-27` image (macOS 27, Xcode 27.1 by
+default), so every iPhone build links against the iOS 27 SDK, which App Store
+Connect requires of uploads from April 2027. The image has no iPhone 17 Pro
+simulators; its 6.9-inch phone, for store screenshots, is the iPhone 18 Pro
+Max.
+
 **Where the phones run.** Android's flows gate every pull request. The
 iPhone's gate a release: they run on every main push, and `release --ship`
 refuses a commit whose iPhone flows did not pass there. A pull request runs
@@ -353,7 +360,7 @@ the iPhone model named and under a clean status bar:
 
 ```sh
 gh workflow run native.yml --ref <branch> -f flows=maestro/store \
-  -f seed=scripts/seed-guide.mjs -f ios-simulator="iPhone 17 Pro Max" \
+  -f seed=scripts/seed-guide.mjs -f ios-simulator="iPhone 18 Pro Max" \
   -f clean-status-bar=true
 ```
 
@@ -516,14 +523,12 @@ and on Linux:
   sentry-cli lacks; the build turns its upload off
   (`SENTRY_DISABLE_AUTO_UPLOAD`), as a debug build has none to make.
 - **The SDK.** x86Sim builds against the SDK of the Xcode.xip it was set up
-  from: iOS 27.2 here, where GitHub's `macos-26` runners link against 26.5.
-  An app linked against the iOS 27 SDK that has not adopted the scene life
-  cycle (`UIApplicationSceneManifest`) is stopped by UIKit as it opens, with
-  no message. `native-build` reads the linked SDK and refuses such an app,
-  saying so. The way through is an Xcode 26 SDK for x86Sim (`x86sim account
-  download-xcode 26.x`, then `x86sim dev setup sdk --xip <it>`), or the app
-  moving to the scene life cycle, which it needs anyway once the Native
-  workflow's Xcode links against the iOS 27 SDK.
+  from (iOS 27.2 here), as the Mac jobs build against the `xcode-27` image's
+  ("Native builds in CI"). An app linked against the iOS 27 SDK that has not
+  adopted the scene life cycle (`UIApplicationSceneManifest`) is stopped by
+  UIKit as it opens, with no message; on Expo SDK 57 expo-build-properties'
+  `ios.enableSceneSupport` adopts it. `native-build` reads the linked SDK and
+  refuses such an app, saying so.
 
 **What it holds up.** Measured over 38 minutes of heavy use on 10 cores and
 15 GB, with the app's emulators, Metro, a web dev server and a Chrome tab
