@@ -4,6 +4,11 @@ Changelog
 Unreleased
 ----------
 
+- The iOS workflow's ``check`` option has App Store Connect validate a
+  signed build of main and uploads nothing: the path to TestFlight is proved
+  without a release tag. The build carries the next patch version
+  (``sabeel-ci next-patch``), since Apple refuses a version it already holds.
+
 - The iPhone flows run on the iPhone 18 Pro by default, not the newest
   iPhone the image has: on ``xcode-27`` that is the iPhone Duo, a wide
   screen on which every app's flows failed. ``IOS_SIMULATOR`` still names
