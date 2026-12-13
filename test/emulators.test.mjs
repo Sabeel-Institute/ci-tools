@@ -154,6 +154,34 @@ describe('sabeel-ci free-emulator-ports', () => {
     expect(alive(leftover)).toBe(true);
   });
 
+  it("refuses to stop this checkout's running suite unless told to", () => {
+    const { root, env } = app();
+    const pidfile = join(root, 'suite.pid');
+    const suite = Number(execFileSync('bash', ['-c', `cd "$1" && { exec -a "node firebase emulators:start --only firestore" bash -c '(exec -a java sleep 60) & echo $! >"$0"; wait' "$2" >/dev/null 2>&1 & } && echo $!`,
+      '_', root, pidfile], { encoding: 'utf8' }));
+    started.push(suite);
+    for (let i = 0; i < 50 && !existsSync(pidfile); i += 1) execFileSync('sleep', ['0.1']);
+    const emulator = Number(readFileSync(pidfile, 'utf8'));
+    started.push(emulator);
+    writeFileSync(env.FAKE_SS_TABLE, `61903 ${emulator}\n`);
+    const refused = sabeel(root, env, 'free-emulator-ports');
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain(`pid ${suite}, since`);
+    expect(refused.stderr).toContain('free-emulator-ports --stop-running');
+    expect(alive(emulator)).toBe(true);
+    const stopped = sabeel(root, env, 'free-emulator-ports', '--stop-running');
+    expect(stopped.status).toBe(0);
+    expect(stopped.stdout).toContain(`freeing emulator ports; stopping: ${emulator}`);
+    expect(alive(emulator)).toBe(false);
+  });
+
+  it('refuses an unknown option', () => {
+    const { root, env } = app();
+    const result = sabeel(root, env, 'free-emulator-ports', '--all');
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('unknown option --all');
+  });
+
   it("stops the functions runtimes a run orphaned in this checkout, and no other's", () => {
     const { root, env } = app();
     const orphan = sleeper(join(root, 'functions'), 'firebase-tools-runtime');

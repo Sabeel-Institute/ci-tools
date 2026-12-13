@@ -2,7 +2,8 @@
 # Free this app's emulator ports: stop the leftovers of this checkout that
 # still hold them, and the functions runtimes they orphaned.
 #
-#   sabeel-ci free-emulator-ports
+#   sabeel-ci free-emulator-ports                  # leftovers only
+#   sabeel-ci free-emulator-ports --stop-running   # and this checkout's running suite
 #
 # A killed or crashed run leaves emulators on these ports. The next run then
 # talks to a half-dead emulator, one that answers on the port but has no
@@ -18,11 +19,26 @@
 # same app, a worktree) is named with its pid and directory, nothing is
 # stopped, and this fails.
 #
+# A suite this checkout is running on purpose (`npm run emulators` in another
+# terminal, a test run's `emulators:exec`) is not a leftover: its emulators
+# descend from a live `firebase emulators:start|exec`. It is named, nothing is
+# stopped, and this fails, unless --stop-running is given. Starting a test run
+# beside a working dev suite would otherwise stop the dev suite under the
+# person using it.
+#
 # Owners are found by port, pid and working directory, never by a pattern on a
 # command line: `pkill -f firebase` also matches the shell that runs it, and
 # the "cleanup" kills its own caller (a shell exiting 144).
 set -uo pipefail
 
+usage="sabeel-ci free-emulator-ports [--stop-running]"
+STOP_RUNNING=false
+case "${1:-}" in
+  '') ;;
+  --stop-running) STOP_RUNNING=true ;;
+  *) echo "free-emulator-ports: unknown option $1 ($usage)" >&2; exit 2 ;;
+esac
+[ "$#" -le 1 ] || { echo "free-emulator-ports: one option at most ($usage)" >&2; exit 2; }
 : "${CI_TOOLS:?run this as sabeel-ci free-emulator-ports}"
 suite=$(node "$CI_TOOLS/scripts/ports.mjs" --suite) || exit 2
 read -r -a PORTS <<<"$suite"
@@ -88,6 +104,17 @@ reap_orphaned_runtimes() {
   kill "${orphans[@]}" 2>/dev/null || true
 }
 
+# The live `firebase emulators:start|exec` a process descends from, if any.
+running_suite() {
+  local pid=$1 args
+  while [ -n "$pid" ] && [ "$pid" -gt 1 ]; do
+    args=$(ps -o args= -p "$pid" 2>/dev/null) || return 1
+    case "$args" in *firebase*" emulators:start"* | *firebase*" emulators:exec"*) echo "$pid"; return 0 ;; esac
+    pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
+  done
+  return 1
+}
+
 victims=()
 strangers=()
 for port in "${PORTS[@]}"; do
@@ -107,6 +134,18 @@ if [ "${#strangers[@]}" -gt 0 ]; then
   printf '  %s\n' "${strangers[@]}" >&2
   echo "Nothing was stopped. Stop them by pid if they are yours." >&2
   exit 1
+fi
+
+if [ "${#victims[@]}" -gt 0 ] && ! $STOP_RUNNING; then
+  suites=$(for pid in "${victims[@]}"; do running_suite "$pid"; done | sort -u)
+  if [ -n "$suites" ]; then
+    echo "free-emulator-ports: this checkout's emulators are running, not left over:" >&2
+    for pid in $suites; do
+      echo "  pid $pid, since $(ps -o lstart= -p "$pid" 2>/dev/null): $(ps -o args= -p "$pid" 2>/dev/null | cut -c1-80)" >&2
+    done
+    echo "Nothing was stopped. Stop them where they run (Ctrl-C), or: npx sabeel-ci free-emulator-ports --stop-running" >&2
+    exit 1
+  fi
 fi
 
 if [ "${#victims[@]}" -eq 0 ]; then

@@ -4,6 +4,13 @@ Changelog
 Unreleased
 ----------
 
+- ``free-emulator-ports`` (and so ``emulators`` and ``test-emulator``,
+  which free the ports first) stops only leftovers: emulators that descend
+  from a live ``firebase emulators:start|exec`` are this checkout's
+  running suite, so it names them and fails, and ``--stop-running`` stops
+  them too. A test run started beside ``npm run emulators`` stopped the
+  dev suite under the person using it.
+
 - ``iphone-linux`` drives x86Sim directly (``x86sim`` on PATH), not
   agent-sim: x86sim's own commands read the screen, act on elements,
   install a CI artifact and keep host limits, so the layer between went.
