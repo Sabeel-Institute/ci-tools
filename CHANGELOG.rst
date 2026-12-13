@@ -4,6 +4,12 @@ Changelog
 Unreleased
 ----------
 
+- ``scripts/lib/procs.sh`` holds what an app's ``scripts/dev.sh`` needs to
+  start and stop its own jobs: ``dev_launch`` (a process group of its
+  own, recorded in a pids file), ``dev_stop`` (exactly those groups, then
+  the checkout's ports checked), ``dev_wait_url`` and
+  ``dev_wait_auth_trigger``.
+
 - The films recorder carries what Kanban's and the LMS's own recorders
   did: shared ``checkbox``, ``select``, ``rightClick``, ``longPress``,
   ``drag`` and ``chooseFile``; an app's ``helpers`` get the shared ones

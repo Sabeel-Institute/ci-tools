@@ -603,7 +603,7 @@ untested against the apps' Firebase traffic. What works, from the app's
 side:
 
 - Pause the emulator the app talks to by pid (`kill -STOP`, and `-CONT` to
-  resume; the pid from the app's `scripts/lib/procs.sh`, never a pattern). A
+  resume; the pid from `listeners`, never a pattern). A
   write shows at once on screen, as offline, and the server has it three
   seconds after the resume. Nothing on screen says the server is away.
 - A TCP proxy between the app and an emulator port gives latency, a
@@ -839,6 +839,29 @@ from `lib/ports.mjs`, `sabeel-ci ports --project` in shell); `check-app` holds
 `functions/.env.demo-sabeel-<name>` to it. `functionsWrapper` is a command
 every run with the Functions emulator goes through, taking the run as its
 arguments: LMS starts its media store around it.
+
+## Shell helpers for an app's scripts
+
+`scripts/lib/procs.sh` holds the process helpers ci-tools' scripts and the
+apps' share, so "who holds this port" and "what did I start" have one answer
+each, on Linux and macOS. An app's script sources it from the installed
+package:
+
+```sh
+# shellcheck source=/dev/null
+. node_modules/@sabeel-institute/ci-tools/scripts/lib/procs.sh
+```
+
+| Function | What it does |
+|---|---|
+| `port_pids <port>`, `cwd_of <pid>` | Who listens on a port; a process's working directory |
+| `pid_tree <pid>`, `group_pids <pgid>`, `running <pid>`, `terminate <pid…>` | A process and its descendants; a group's members; alive and not a zombie; TERM, then KILL after 10 s |
+| `dev_launch <pids file> <log> <command…>` | A dev script's long-lived job (the emulators, a dev server, Metro) in a process group of its own, recorded in the pids file, outliving the script |
+| `dev_stop <pids file> <checkout> [port…]` | Stops exactly the recorded groups and their descendants (never by port or by name: Metro's port is shared), then fails, naming the holder, when one of the ports is still held |
+| `dev_wait_url <url> <label> [s]`, `dev_wait_auth_trigger <log>` | Until a server answers; until the Functions emulator has loaded an auth trigger, before a seed signs anyone in |
+
+Nothing in it matches a process by name: a pattern matches other checkouts,
+sibling projects and the shell running it.
 
 ## Releasing an app
 

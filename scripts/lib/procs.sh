@@ -87,3 +87,97 @@ terminate() {
   for pid in $alive; do running "$pid" && echo "$pid"; done
   return 0
 }
+
+# ------------------------------------------------- a dev script's own jobs
+#
+# An app's scripts/dev.sh starts each long-lived job (the emulators, a dev
+# server, Metro) in a PROCESS GROUP of its own, recorded in a pids file, and
+# stops exactly those: each group and every descendant of its members, by
+# parent pid, since a child can leave its group (firebase starts the
+# Firestore emulator's java detached, in a group of its own). Nothing is
+# freed by port number: Metro's port is shared with other checkouts.
+
+# Start "$@" in a group of its own, output to log $2, and record its group in
+# pids file $1. The job outlives the script that started it.
+dev_launch() {
+  local pids=$1 log=$2 pid
+  shift 2
+  mkdir -p "$(dirname "$log")"
+  set -m
+  nohup "$@" >"$log" 2>&1 &
+  pid=$!
+  set +m
+  disown "$pid" 2>/dev/null || true
+  echo "$pid" >>"$pids"
+}
+
+# Stop what pids file $1 records, then check this checkout's ports "${@:3}":
+# anything still on one was not started from here (an emulator run by hand, a
+# crashed suite), so say who holds it and fail rather than stop it. A
+# recorded group none of whose members work under checkout $2 is a reused
+# id, after a reboot, and is left alone. Fails when something would not stop
+# or a port is held.
+dev_stop() {
+  local pids_file=$1 root=$2 pgid members m ours pids="" left p holder held=""
+  shift 2
+  if [ -f "$pids_file" ]; then
+    while read -r pgid; do
+      [ -n "$pgid" ] || continue
+      members=$(group_pids "$pgid")
+      [ -n "$members" ] || continue
+      ours=""
+      for m in $members; do
+        case "$(cwd_of "$m")" in "$root" | "$root"/*) ours=1 ;; esac
+      done
+      if [ -z "$ours" ]; then
+        echo "  group $pgid is no longer this checkout's; left alone" >&2
+        continue
+      fi
+      echo "  stopping group $pgid: $(ps -o args= -p "$pgid" 2>/dev/null | cut -c1-60)"
+      for m in $members; do
+        pids="$pids $(pid_tree "$m" | tr '\n' ' ')"
+      done
+    done <"$pids_file"
+    # shellcheck disable=SC2046,SC2086 # word-split on purpose: a list of pids
+    left=$(terminate $(printf '%s\n' $pids | sort -u))
+    if [ -n "$left" ]; then
+      echo "  would not stop: $(echo "$left" | tr '\n' ' ')" >&2
+      return 1
+    fi
+    rm -f "$pids_file"
+  fi
+  for p in "$@"; do
+    for holder in $(port_pids "$p"); do
+      held=1
+      echo "  $p held by pid $holder ($(cwd_of "$holder")): $(ps -o args= -p "$holder" 2>/dev/null | cut -c1-60)" >&2
+    done
+  done
+  if [ -n "$held" ]; then
+    echo "  not started from here: stop it where it runs before starting anything" >&2
+    return 1
+  fi
+  echo "  this checkout's ports are clear"
+}
+
+# Until URL $1 answers, up to $3 seconds (default 180), saying "$2 up".
+dev_wait_url() {
+  for _ in $(seq 1 $(( ${3:-180} / 3 ))); do
+    curl -sf -o /dev/null "$1" && { echo "  $2 up"; return 0; }
+    sleep 3
+  done
+  echo "  $2 never came up" >&2
+  return 1
+}
+
+# Until log $1 says the Functions emulator has loaded an auth trigger, up to
+# 180 seconds. Firestore answers before the functions finish loading; a
+# sign-in in that window makes an account onUserCreate never provisions, and
+# it never fires twice for one account.
+dev_wait_auth_trigger() {
+  for _ in $(seq 1 60); do
+    grep -q 'auth function initialized' "$1" 2>/dev/null && { echo "  auth trigger registered"; return 0; }
+    sleep 3
+  done
+  echo "  the auth trigger never registered: a seed now would strand its accounts" >&2
+  return 1
+}
