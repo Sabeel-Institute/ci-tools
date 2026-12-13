@@ -3,7 +3,7 @@
  * sabeel-ci films <lines|tts|asr|record|publish> — the app's help films.
  *
  *   sabeel-ci films lines                         every line of narration, as JSON
- *   sabeel-ci films tts --wav <dir> [--threads N] [--user-override]   render the narration (one WAV a line)
+ *   sabeel-ci films tts --wav <dir> [--only id,id] [--threads N] [--user-override]   render the narration (one WAV a line)
  *   sabeel-ci films asr --wav <dir> [--only id,id] [--user-override]  transcribe it and compare with the script
  *   sabeel-ci films record --wav <dir> --out <dir> [--only film,film] [--variant phone|computer]
  *   sabeel-ci films publish --from <dir> [--only film,film]   both cuts and captions, where films.publish says
@@ -36,9 +36,9 @@ import { checkFilms, checkLines, linesOf, recordFilms } from '../lib/films/recor
 
 const TOOLS = process.env.CI_TOOLS ?? resolve(import.meta.dirname, '..');
 const [task, ...given] = process.argv.slice(2);
-const usage = 'usage: sabeel-ci films lines | tts --wav <dir> [--threads N] [--user-override] | asr --wav <dir> [--only a,b] [--user-override] | record --wav <dir> --out <dir> [--only a,b] [--variant v] | publish --from <dir> [--only a,b]';
+const usage = 'usage: sabeel-ci films lines | tts --wav <dir> [--only a,b] [--threads N] [--user-override] | asr --wav <dir> [--only a,b] [--user-override] | record --wav <dir> --out <dir> [--only a,b] [--variant v] | publish --from <dir> [--only a,b]';
 /** Each task's flags that take a value; --user-override (tts and asr) takes none. */
-const FLAGS = { lines: [], tts: ['wav', 'threads'], asr: ['wav', 'only'], record: ['wav', 'out', 'only', 'variant'], publish: ['from', 'only'] };
+const FLAGS = { lines: [], tts: ['wav', 'only', 'threads'], asr: ['wav', 'only'], record: ['wav', 'out', 'only', 'variant'], publish: ['from', 'only'] };
 if (!Object.hasOwn(FLAGS, task)) {
   console.error(usage);
   process.exit(2);
@@ -77,11 +77,11 @@ if (problems.length) {
   process.exit(1);
 }
 
-/** A temporary lines.json, for the Python tools. */
-function linesFile() {
+/** A temporary lines.json, for the Python tools: every film's lines, or `only` some films'. */
+function linesFile(only = new Set()) {
   const dir = mkdtempSync(join(tmpdir(), 'films-lines-'));
   const file = join(dir, 'lines.json');
-  writeFileSync(file, `${JSON.stringify(linesOf(mod.films), null, 2)}\n`);
+  writeFileSync(file, `${JSON.stringify(linesOf(mod.films.filter((f) => !only.size || only.has(f.id))), null, 2)}\n`);
   return file;
 }
 
@@ -131,9 +131,10 @@ if (task === 'lines') {
     console.error('--threads must be a whole number of at least 1');
     process.exit(2);
   }
+  const only = onlyFilms();
   alone();
   const instruct = settings.films.instruct ? ['--instruct', settings.films.instruct] : [];
-  process.exit(uv('tts.py', ['--model', '1.7B', '--speaker', 'aiden', '--lines', linesFile(), '--out', need('wav'), '--threads', threads, ...instruct]));
+  process.exit(uv('tts.py', ['--model', '1.7B', '--speaker', 'aiden', '--lines', linesFile(only), '--out', need('wav'), '--threads', threads, ...instruct]));
 } else if (task === 'asr') {
   alone();
   process.exit(uv('asr_check.py', ['--lines', linesFile(), '--wav', need('wav'), ...(args.only ? ['--only', args.only] : [])]));

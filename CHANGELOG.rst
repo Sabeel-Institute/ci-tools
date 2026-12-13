@@ -4,6 +4,15 @@ Changelog
 Unreleased
 ----------
 
+- The films recorder carries what Kanban's and the LMS's own recorders
+  did: shared ``checkbox``, ``select``, ``rightClick``, ``longPress``,
+  ``drag`` and ``chooseFile``; an app's ``helpers`` get the shared ones
+  (``base``) to build on; a film's ``open(t)`` walks to where its
+  narration starts, filmed and cut; the module's ``permission`` sets what
+  ``Notification.permission`` reads; ``extras`` are files made another way
+  that ``films publish`` sends with the set. ``films tts`` takes
+  ``--only``.
+
 - ``films publish`` sends the films to a Firebase Hosting site or a
   Cloudflare R2 bucket, as ``films.publish`` names (``firebase``, or ``r2``
   with an optional ``prefix``); ``--only`` names films for R2. **Breaking:**

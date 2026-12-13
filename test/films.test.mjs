@@ -43,6 +43,17 @@ describe('the help films', () => {
     expect(checkFilms(bad)).toEqual(['a step 1: nothing to say', 'a step 2: nothing to do', 'a step 3: no cut called tablet']);
   });
 
+  it('take an open of a film only as a function, and only a permission there is', () => {
+    expect(checkFilms(mod([{ id: 'a', open: async () => {}, steps: [step('Hi.')] }]))).toEqual([]);
+    expect(checkFilms(mod([{ id: 'a', open: 'courses', steps: [step('Hi.')] }]))).toEqual(['a: open is not a function']);
+    expect(checkFilms({ ...mod([{ id: 'a', steps: [step('Hi.')] }]), permission: 'ask' })).toEqual(['permission must be default, denied or granted']);
+  });
+
+  it('take extras only as plain file names', () => {
+    expect(checkFilms({ ...mod([{ id: 'a', steps: [step('Hi.')] }]), extras: ['agent.mp4'] })).toEqual([]);
+    expect(checkFilms({ ...mod([{ id: 'a', steps: [step('Hi.')] }]), extras: ['../x.mp4'] })).toEqual(['extras must be a list of file names']);
+  });
+
   it('refuse a module missing a part', () => {
     const { stack: _stack, ...rest } = mod([{ id: 'a', steps: [step('Hi.')] }]);
     expect(checkFilms(rest)).toEqual(['the films module exports no stack']);
@@ -81,14 +92,14 @@ describe('films publish', () => {
   afterEach(() => roots.splice(0).forEach((r) => rmSync(r, { recursive: true, force: true })));
   const bin = fileURLToPath(new URL('../bin/sabeel-ci.mjs', import.meta.url));
   /** An app with two films, publishing to an R2 bucket (or `publish`), with wrangler stood in for by npx. */
-  function app(publish = { r2: 'some-media', prefix: 'help/' }) {
+  function app(publish = { r2: 'some-media', prefix: 'help/' }, extras = []) {
     const root = mkdtempSync(join(tmpdir(), 'ci-tools-films-'));
     roots.push(root);
     const base = JSON.parse(readFileSync(new URL('./fixtures/minimal.json', import.meta.url), 'utf8'));
     writeFileSync(join(root, 'ci-tools.json'), JSON.stringify({ ...base, films: { module: 'films.mjs', publish } }));
     writeFileSync(join(root, 'films.mjs'), `const step = { say: 'Hi.', do: async () => {} };
 export default {
-  catalogue: [{ id: 'a' }, { id: 'b' }], variants: ['phone', 'computer'],
+  catalogue: [{ id: 'a' }, { id: 'b' }], variants: ['phone', 'computer'], extras: ${JSON.stringify(extras)},
   fileName: (id, v, kind) => \`\${id}-\${v}.\${kind === 'video' ? 'mp4' : 'vtt'}\`,
   films: [{ id: 'a', steps: [step] }, { id: 'b', steps: [step] }],
   stack: async () => ({}), world: async () => ({}), signIn: async () => {}, ready: () => null,
@@ -125,6 +136,19 @@ export default {
     expect(sent()[1]).toContain('some-media/help/a-phone.vtt --file');
     expect(sent()[1]).toContain('--content-type text/vtt; charset=utf-8');
     expect(result.stdout).toContain('4 file(s) in some-media/help/');
+  });
+
+  it('sends the extras with the whole set, and not with --only', () => {
+    const { film, run, sent } = app(undefined, ['agent.mp4']);
+    film(...cuts('a'), ...cuts('b'));
+    expect(run('--only', 'a').status).toBe(0);
+    expect(sent().some((l) => l.includes('agent.mp4'))).toBe(false);
+    const missing = run();
+    expect(missing.status).toBe(1);
+    expect(missing.stderr).toContain('agent.mp4');
+    film('agent.mp4');
+    expect(run().status).toBe(0);
+    expect(sent().filter((l) => l.includes('some-media/help/agent.mp4 '))).toHaveLength(1);
   });
 
   it('refuses --only for a Hosting site, which takes the whole set', () => {
