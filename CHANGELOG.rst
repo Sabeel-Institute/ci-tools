@@ -4,6 +4,11 @@ Changelog
 Unreleased
 ----------
 
+- The iPhone flows run on the iPhone 18 Pro by default, not the newest
+  iPhone the image has: on ``xcode-27`` that is the iPhone Duo, a wide
+  screen on which every app's flows failed. ``IOS_SIMULATOR`` still names
+  another model.
+
 - ``sabeel-ci workflows`` also writes ``.github/actionlint.yaml`` from
   ``workflows/actionlint.yaml``, and ``--check`` and ``check-app`` report it
   missing or changed: actionlint 1.7.12 does not know the ``xcode-27``

@@ -412,3 +412,47 @@ mkdir -p app/build/outputs/apk/debug && echo "apk $NATIVE_BUILD_KEY" > app/build
     expect(result.stderr).toContain('unknown option --fast');
   });
 });
+
+describe('the iOS simulator', () => {
+  const LIB = fileURLToPath(new URL('../scripts/lib/ios-simulator.sh', import.meta.url));
+  // What the xcode-27 image lists: the iPhone Duo on the newest runtime, first.
+  const LIST = {
+    devices: {
+      'com.apple.CoreSimulator.SimRuntime.iOS-27-0': [
+        { name: 'iPhone 18 Pro', udid: 'PRO-27-0', state: 'Shutdown' },
+      ],
+      'com.apple.CoreSimulator.SimRuntime.iOS-27-2': [
+        { name: 'iPhone Duo', udid: 'DUO-27-2', state: 'Shutdown' },
+        { name: 'iPhone 18 Pro', udid: 'PRO-27-2', state: 'Shutdown' },
+        { name: 'iPhone 18 Pro Max', udid: 'MAX-27-2', state: 'Shutdown' },
+      ],
+      'com.apple.CoreSimulator.SimRuntime.tvOS-27-2': [{ name: 'Apple TV', udid: 'TV', state: 'Shutdown' }],
+    },
+  };
+  const pick = (env = {}, list = LIST) => {
+    const bin = mkdtempSync(join(tmpdir(), 'ios-sim-'));
+    fixtures.push(bin);
+    writeFileSync(join(bin, 'list.json'), JSON.stringify(list));
+    writeFileSync(join(bin, 'xcrun'), `#!/bin/sh\ncat "${join(bin, 'list.json')}"\n`, { mode: 0o755 });
+    return spawnSync('bash', ['-c', `. "${LIB}"; ios_simulator`], {
+      encoding: 'utf8', env: { ...process.env, IOS_SIMULATOR: '', ...env, PATH: `${bin}:${process.env.PATH}` },
+    });
+  };
+
+  it('is an iPhone 18 Pro on the newest runtime, never the wide iPhone Duo', () => {
+    expect(pick().stdout.trim()).toBe('PRO-27-2');
+  });
+
+  it('is the model IOS_SIMULATOR names, a booted one first', () => {
+    expect(pick({ IOS_SIMULATOR: 'iPhone 18 Pro Max' }).stdout.trim()).toBe('MAX-27-2');
+    const booted = structuredClone(LIST);
+    booted.devices['com.apple.CoreSimulator.SimRuntime.iOS-27-0'][0].state = 'Booted';
+    expect(pick({}, booted).stdout.trim()).toBe('PRO-27-0');
+  });
+
+  it('fails naming what there is when the model is missing', () => {
+    const result = pick({ IOS_SIMULATOR: 'iPhone 17 Pro' });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('no "iPhone 17 Pro" simulator is available; there are: iPhone 18 Pro, iPhone Duo, iPhone 18 Pro Max');
+  });
+});
