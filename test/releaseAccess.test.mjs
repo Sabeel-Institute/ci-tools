@@ -66,7 +66,13 @@ describe('release access', () => {
     const ios = renderAll(full).get('ios.yml');
     const { build, testflight } = jobs(ios);
     expect(ios).toMatch(/^on:\n {2}workflow_dispatch:\n/m);
-    expect(testflight).toContain("    if: github.event_name == 'workflow_dispatch' && inputs.testflight\n");
+    expect(testflight).toContain("    if: github.event_name == 'workflow_dispatch' && (inputs.testflight || inputs.check)\n");
+    // A check validates and stops: the release question and the upload run
+    // only for testflight, and a check build never leaves its runner.
+    expect(testflight).toContain('      - name: Is this the release, and is the build number free?\n        if: inputs.testflight\n');
+    expect(testflight).toContain('      - name: Upload to TestFlight\n        if: inputs.testflight\n');
+    expect(build).toMatch(/- name: The next patch version, for Apple's check\n {8}if: inputs.check\n[\s\S]*check and testflight are two runs[\s\S]*sabeel-ci next-patch[\s\S]*SENTRY_DISABLE_AUTO_UPLOAD=true[\s\S]*run: sabeel-ci build-ios\n/);
+    expect(build).not.toMatch(/git push/);
     for (const job of [build, testflight]) expect(job).toMatch(/^ {4}environment: release-build$/m);
     expect(build).toContain('run: sabeel-ci build-ios\n');
     expect(build).not.toMatch(/altool|upload-package/);

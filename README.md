@@ -77,6 +77,7 @@ the pre-merge SDK check names it with the `npm install` that takes it.
 | `build-ios [--check]` | On a Mac: every gate (the Sentry token among them), then archive and export a signed App Store `.ipa` to `build/ios/export`, its symbols uploaded to `ci-tools.json`'s native project; never uploads the app. `--check` runs the gates and builds nothing |
 | `play-promote <X.Y.Z> --notes <file> [--commit]` | The version testers have, a completed internal-testing release, to Play's production track with the notes as "What's new" (en-US, 500 characters at most): the same bundle, never a new upload. Without `--commit` Play validates it and the edit is discarded, so nothing changes. Needs "Release to production" for the publishing account |
 | `app-store inspect\|prepare\|attach\|submit <X.Y.Z>` | The TestFlight build of the version to App Store review: `inspect` reads the build's state, the versions and their review details; `prepare --whats-new <file>` makes the version with that build, released on approval, sets What's New and copies the live version's review details when it has none; `attach <file>` adds a file, such as a walkthrough video, to the review details; `submit` sends it. Prints no password, phone or email. The App Store Connect key from the environment or `app/.env.sentry-build-plugin` |
+| `next-patch` | For the iOS workflow's Apple check: writes the next patch version and its build number into `app/app.json`, and a deploy-log entry saying the build is never released. The workflow commits it on the runner only |
 | `testflight-check <bundle-id> <version> <build> <commit>` | Before a TestFlight upload: the commit is the one tagged `v<version>` on GitHub, and App Store Connect has not taken the build number |
 
 ### In CI
@@ -327,6 +328,14 @@ Connect requires of uploads from April 2027. The flows run on its iPhone 18
 Pro unless a run names another model; its newest iPhone is the iPhone Duo,
 whose wide screen the flows were not written for. Its 6.9-inch phone, for
 store screenshots, is the iPhone 18 Pro Max.
+
+**Checking the path to TestFlight without a release.** `gh workflow run
+ios.yml -f check=true` builds and signs the App Store build of main as the
+next patch version (`sabeel-ci next-patch`, committed on the runner only),
+and App Store Connect validates it with the flags the upload uses. Nothing is
+uploaded, no symbols go to Sentry, and Apple keeps nothing, so the version
+and build number stay free for the release. Run it after a change to Xcode,
+signing or the upload step, before the next release depends on them.
 
 **Where the phones run.** Android's flows gate every pull request. The
 iPhone's gate a release: they run on every main push, and `release --ship`

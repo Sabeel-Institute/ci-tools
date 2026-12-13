@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { VERSION_CODE_MAX, androidIdentity, buildNumber, versionCode, versionProblems } from '../lib/version.mjs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { VERSION_CODE_MAX, androidIdentity, buildNumber, nextPatch, versionCode, versionProblems } from '../lib/version.mjs';
 
 const computed = '        versionCode computedVersionCode\n        versionName expoVersion\n';
 
@@ -31,5 +36,42 @@ describe('app versions', () => {
     expect(() => androidIdentity(app, '')).toThrow(/derive the version/);
     expect(() => androidIdentity({ ...app, android: { ...app.android, versionCode: 2000 } }, computed)).toThrow(/states android\.versionCode 2000; remove it/);
     expect(() => androidIdentity({ ...app, version: '0.2' }, computed)).toThrow(/X\.Y\.Z/);
+  });
+});
+
+describe('nextPatch', () => {
+  it('raises only the patch number', () => {
+    expect(nextPatch('1.4.0')).toBe('1.4.1');
+    expect(nextPatch('0.30.9')).toBe('0.30.10');
+  });
+
+  it('refuses what is not a version', () => {
+    expect(() => nextPatch('1.4')).toThrow(/X\.Y\.Z/);
+  });
+});
+
+describe('next-patch', () => {
+  it('writes the next patch version, its build number and a deploy-log entry', () => {
+    const root = mkdtempSync(join(tmpdir(), 'next-patch-'));
+    try {
+      mkdirSync(join(root, 'app'));
+      const app = { expo: { name: 'Demo', version: '1.4.0', ios: { buildNumber: '1004000', bundleIdentifier: 'com.example' } } };
+      writeFileSync(join(root, 'app/app.json'), JSON.stringify(app, null, 2) + '\n');
+      mkdirSync(join(root, 'docs'));
+      writeFileSync(join(root, 'docs/PHASE_STATUS.md'), '# Status\n\n## Deploy log\n\n### 2026-12-07 — Attendance — v1.4.0\n\nNotes.\n');
+      const script = fileURLToPath(new URL('../scripts/next-patch.mjs', import.meta.url));
+      const result = spawnSync(process.execPath, [script], { cwd: root, encoding: 'utf8' });
+      expect(result.status).toBe(0);
+      expect(result.stdout).toBe('1.4.1\n');
+      const written = JSON.parse(readFileSync(join(root, 'app/app.json'), 'utf8'));
+      expect(written).toEqual({ expo: { ...app.expo, version: '1.4.1', ios: { ...app.expo.ios, buildNumber: '1004001' } } });
+      const notes = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/deploy-notes.mjs', import.meta.url)), '1.4.1', '--title'],
+        { cwd: root, encoding: 'utf8' });
+      expect(notes.stdout.trim()).toBe("v1.4.1 — Apple's check of the iPhone build, never released");
+      expect(readFileSync(join(root, 'docs/PHASE_STATUS.md'), 'utf8')).toMatch(/v1\.4\.1\n\nBuilt on a runner[^\n]*\n\n### 2026-12-07/);
+      expect(spawnSync(process.execPath, [script, 'extra'], { cwd: root, encoding: 'utf8' }).status).toBe(2);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
