@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkFilms, lineId, linesOf, vtt, vttStamp } from '../lib/films/record.mjs';
+import { checkFilms, checkLines, lineId, linesOf, vtt, vttStamp } from '../lib/films/record.mjs';
 import { validate } from '../lib/config.mjs';
 import { readFileSync } from 'node:fs';
 
@@ -49,10 +49,18 @@ describe('the help films', () => {
     expect(vtt([{ start: 2, dur: 1.25, text: 'Hello.' }], 1.5)).toBe('WEBVTT\n\n1\n00:00:00.500 --> 00:00:01.750\nHello.\n');
   });
 
-  it('are configured with both a module and a site, or not at all', () => {
+  it('are configured with a module, and a site and an instruction when the app has them', () => {
     const base = JSON.parse(readFileSync(new URL('./fixtures/minimal.json', import.meta.url), 'utf8'));
     expect(() => validate({ ...base, films: { module: 'scripts/films/films.mjs', site: 'some-help' } })).not.toThrow();
-    expect(() => validate({ ...base, films: { module: 'scripts/films/films.mjs' } })).toThrow(/both module and site/);
+    expect(() => validate({ ...base, films: { module: 'scripts/films/films.mjs', instruct: 'Speak calmly.' } })).not.toThrow();
+    expect(() => validate({ ...base, films: { site: 'some-help' } })).toThrow(/films needs a module/);
+    expect(() => validate({ ...base, films: { module: 'f.mjs', instruct: ' ' } })).toThrow(/films.instruct/);
     expect(() => validate({ ...base, films: { module: '../outside.mjs', site: 'some-help' } })).toThrow(/films.module/);
+  });
+
+  it('need only scripts with something to say, for the narration', () => {
+    expect(checkLines({ films: [{ id: 'a', steps: [{ say: 'Hi.' }] }] })).toEqual([]);
+    expect(checkLines({ films: [{ id: 'a', steps: [{ say: '' }] }, { id: 'b', steps: [] }] })).toEqual(['a step 1: nothing to say', 'b: no steps']);
+    expect(checkLines({})).toEqual(['the films module exports no films']);
   });
 });

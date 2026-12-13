@@ -8,9 +8,12 @@
  *   sabeel-ci films record --wav <dir> --out <dir> [--only film,film] [--variant phone|computer]
  *   sabeel-ci films publish --from <dir>          every film, both cuts and captions, to the help site
  *
- * The app names its films module and its help site in ci-tools.json (`films`);
- * the module (lib/films/record.mjs, `checkFilms`) holds the catalogue, the
- * scripts, the stack and world to film in, and the off-camera sign-in.
+ * The app names its films module in ci-tools.json (`films.module`), and its
+ * help site (`films.site`) to publish to. For `lines`, `tts` and `asr` the
+ * module need only export `films`, the scripts (`checkLines`); to record and
+ * publish it also holds the catalogue, the stack and world to film in, and
+ * the off-camera sign-in (`checkFilms`). `films.instruct` says how the
+ * narration speaks, when not lib/films/tts.py's own way.
  *
  * HEAVY: the narration model peaks near 11 GB and the speech check near 4 GB
  * (measured, 2026-12-12), so each runs alone: `tts` and `asr` refuse while
@@ -27,26 +30,41 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { config } from '../lib/config.mjs';
-import { checkFilms, linesOf, recordFilms } from '../lib/films/record.mjs';
+import { checkFilms, checkLines, linesOf, recordFilms } from '../lib/films/record.mjs';
 
 const TOOLS = process.env.CI_TOOLS ?? resolve(import.meta.dirname, '..');
 const [task, ...given] = process.argv.slice(2);
-const override = given.includes('--user-override');
-const rest = given.filter((a) => a !== '--user-override');
-const args = Object.fromEntries(rest.reduce((acc, a, i, all) => (a.startsWith('--') ? [...acc, [a.slice(2), all[i + 1]]] : acc), []));
-const usage = 'usage: sabeel-ci films lines | tts --wav <dir> [--user-override] | asr --wav <dir> [--user-override] | record --wav <dir> --out <dir> [--only a,b] [--variant v] | publish --from <dir>';
-
-const settings = config('.');
-if (!settings.films) {
-  console.error('ci-tools.json has no films section: name the films module and the help site there');
-  process.exit(2);
-}
-if (!['lines', 'tts', 'asr', 'record', 'publish'].includes(task)) {
+const usage = 'usage: sabeel-ci films lines | tts --wav <dir> [--threads N] [--user-override] | asr --wav <dir> [--only a,b] [--user-override] | record --wav <dir> --out <dir> [--only a,b] [--variant v] | publish --from <dir>';
+/** Each task's flags that take a value; --user-override (tts and asr) takes none. */
+const FLAGS = { lines: [], tts: ['wav', 'threads'], asr: ['wav', 'only'], record: ['wav', 'out', 'only', 'variant'], publish: ['from'] };
+if (!Object.hasOwn(FLAGS, task)) {
   console.error(usage);
   process.exit(2);
 }
+let override = false;
+const args = {};
+for (let i = 0; i < given.length; i++) {
+  const flag = given[i];
+  const name = flag.startsWith('--') ? flag.slice(2) : '';
+  if (flag === '--user-override' && (task === 'tts' || task === 'asr')) override = true;
+  else if (FLAGS[task].includes(name) && i + 1 < given.length && !given[i + 1].startsWith('--')) args[name] = given[++i];
+  else {
+    console.error(`films ${task}: ${FLAGS[task].includes(name) ? `${flag} needs a value` : `unknown argument ${flag}`}\n${usage}`);
+    process.exit(2);
+  }
+}
+
+const settings = config('.');
+if (!settings.films) {
+  console.error('ci-tools.json has no films section: name the films module there (films.module)');
+  process.exit(2);
+}
+if (task === 'publish' && !settings.films.site) {
+  console.error('ci-tools.json names no help site to publish to (films.site)');
+  process.exit(2);
+}
 const mod = (await import(pathToFileURL(resolve(settings.films.module)).href)).default;
-const problems = checkFilms(mod);
+const problems = ['record', 'publish'].includes(task) ? checkFilms(mod) : checkLines(mod);
 if (problems.length) {
   console.error(`the films module is not ready:\n  ${problems.join('\n  ')}`);
   process.exit(1);
@@ -103,7 +121,8 @@ if (task === 'lines') {
     process.exit(2);
   }
   alone();
-  process.exit(uv('tts.py', ['--model', '1.7B', '--speaker', 'aiden', '--lines', linesFile(), '--out', need('wav'), '--threads', threads]));
+  const instruct = settings.films.instruct ? ['--instruct', settings.films.instruct] : [];
+  process.exit(uv('tts.py', ['--model', '1.7B', '--speaker', 'aiden', '--lines', linesFile(), '--out', need('wav'), '--threads', threads, ...instruct]));
 } else if (task === 'asr') {
   alone();
   process.exit(uv('asr_check.py', ['--lines', linesFile(), '--wav', need('wav'), ...(args.only ? ['--only', args.only] : [])]));

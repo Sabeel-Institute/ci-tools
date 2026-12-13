@@ -4,6 +4,14 @@ Changelog
 Unreleased
 ----------
 
+- Every app renders its films' narration with ``films tts`` and ``films
+  asr``, not a copy of the scripts: a films module that exports only
+  ``films`` is enough for them (``checkLines``), and ``ci-tools.json``'s
+  ``films.instruct`` says how the narration speaks. ``films.site`` is
+  needed only by ``films publish``. ``films`` refuses an unknown flag, a
+  flag of another task, or one without its value: ``tts --only a`` was
+  ignored.
+
 - One phone at a time on the shared Linux machine, held by the commands
   rather than the apps' docs: ``emulator headless`` and ``window`` refuse
   beside any Android emulator, an iPhone simulator or the films'

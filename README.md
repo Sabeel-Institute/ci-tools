@@ -141,7 +141,7 @@ Every key is checked; an unknown or misspelt one fails every command.
 | `emulators.base`, `.extras`, `.functionsWrapper` | The app's port block, its own extra ports and the command its Functions runs go through ("Emulator ports" below) |
 | `native.seedWeb` | The seed (`scripts/seed-emulators.mjs`) drives the web app: a web dev server runs on the app's `web` port for it, its address in `E2E_BASE` |
 | `native.reversePorts` | Ports the app reaches on this machine's `127.0.0.1`, which the Android emulator is given (`adb reverse`) |
-| `films.module`, `films.site` | The app's films module (relative to its root) and the Firebase Hosting site its help films are served from ("Help films" below); both or neither |
+| `films.module`, `films.site`, `films.instruct` | The app's films module (relative to its root); the Firebase Hosting site its help films are served from, which `films publish` needs; how the narration speaks, when not `lib/films/tts.py`'s own way ("Help films" below) |
 | `release.appSigningCertificate` | The SHA-256 of the certificate Play signs installed APKs with (Play Console, App integrity), as Play Console prints it |
 
 Every app provides the npm scripts the CI workflow runs: `lint`, `typecheck`,
@@ -631,9 +631,11 @@ stock sets.
 
 ## Help films
 
-An app with narrated help films (More → Help) names its films module and
-its help site in `ci-tools.json`'s `films`. The module's default export holds
-what differs between the apps; `lib/films/record.mjs` holds what does not:
+An app with narrated help films (More → Help) names its films module, and
+its help site, in `ci-tools.json`'s `films`. The narration (`films lines`,
+`tts`, `asr`) needs only the module's `films`; recording and publishing need
+the rest. The module's default export holds what differs between the apps;
+`lib/films/record.mjs` holds what does not:
 
 | Export | What it is |
 |---|---|

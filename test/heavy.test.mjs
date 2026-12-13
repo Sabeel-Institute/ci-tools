@@ -142,20 +142,13 @@ describe('emulator headless and window', () => {
 });
 
 describe('films tts and asr', () => {
-  function app(m) {
+  /** An app whose films module holds only the scripts: enough for the narration. */
+  function app(m, films = { module: 'films/films.mjs' }) {
     const root = join(m.home, 'app');
     mkdirSync(join(root, 'films'), { recursive: true });
     const config = JSON.parse(readFileSync(new URL('./fixtures/minimal.json', import.meta.url), 'utf8'));
-    writeFileSync(join(root, 'ci-tools.json'), JSON.stringify({ ...config, films: { module: 'films/films.mjs', site: 'some-help' } }));
-    writeFileSync(
-      join(root, 'films/films.mjs'),
-      `const say = (t) => ({ say: t, do: async () => {} });
-export default {
-  catalogue: [{ id: 'a' }], variants: ['phone'], fileName: (id, v, k) => id + '-' + v + '.' + k,
-  films: [{ id: 'a', steps: [say('Hello.')] }],
-  stack: async () => ({}), world: async () => ({}), signIn: async () => {}, ready: () => null,
-};\n`,
-    );
+    writeFileSync(join(root, 'ci-tools.json'), JSON.stringify({ ...config, films }));
+    writeFileSync(join(root, 'films/films.mjs'), "export default { films: [{ id: 'a', steps: [{ say: 'Hello.' }] }] };\n");
     return (...args) => m.run(process.execPath, [join(tools, 'scripts/films.mjs'), ...args], root);
   }
 
@@ -173,6 +166,30 @@ export default {
       expect(result.text).toContain('--user-override');
       expect(m.calls()).toEqual([]);
     }
+  });
+
+  it("speak as the app's ci-tools.json says", () => {
+    const m = machine();
+    expect(app(m, { module: 'films/films.mjs', instruct: 'Speak calmly.' })('tts', '--wav', 'wav').status).toBe(0);
+    expect(m.calls()).toEqual([expect.stringMatching(/--threads 8 --instruct Speak calmly\.$/)]);
+  });
+
+  it('refuse an unknown flag, a flag of another task, or one without its value', () => {
+    for (const args of [['tts', '--wav', 'w', '--only', 'a'], ['asr', '--wav'], ['record', '--wav', 'w', '--out', 'o', '--user-override'], ['tts', '--wavs', 'w']]) {
+      const m = machine();
+      const result = app(m)(...args);
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain('usage: sabeel-ci films');
+      expect(m.calls()).toEqual([]);
+    }
+  });
+
+  it('record only with a whole films module, and publish only to a site', () => {
+    const m = machine();
+    expect(app(m)('record', '--wav', 'w', '--out', 'o').stderr).toContain('the films module exports no catalogue');
+    const publish = app(m)('publish', '--from', 'f');
+    expect(publish.status).toBe(2);
+    expect(publish.stderr).toContain('names no help site');
   });
 
   it('run beside them with --user-override', () => {
