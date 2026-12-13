@@ -3,57 +3,140 @@ set -euo pipefail
 # The debug app the native flows install, built into a directory of its own:
 #
 #   sabeel-ci native-build android <dir>   # <dir>/app-debug.apk, x86_64, for the emulator
-#   sabeel-ci native-build ios <dir>       # <dir>/<App>.app, for the iOS simulator (macOS)
+#   sabeel-ci native-build ios <dir>       # <dir>/<App>.app, for an iOS simulator: Xcode on
+#                                          # macOS, x86Sim on Linux
+#   ... [--fresh]                          # build even when a kept one fits
 #
 # A debug build loads its JavaScript from Metro, so what this makes depends
 # only on the app's native inputs. The Native workflow keeps it under their
 # fingerprint (`native-fingerprint debug`) and runs this only for a new one;
-# `native-e2e` runs it when it is given no build. A change here that changes
-# what it makes raises RECIPES.debug in native-fingerprint.mjs.
+# `native-e2e` runs it when it is given no build. Off CI this keeps the last
+# three builds per app and platform under the same keys
+# (~/.cache/sabeel-ci/native-builds) and copies a kept one instead of
+# building, unless --fresh. A change here that changes what it makes raises
+# RECIPES.debug in native-fingerprint.mjs.
 
-usage="usage: sabeel-ci native-build android|ios <dir>"
-[ "$#" -eq 2 ] || { echo "native-build: $usage" >&2; exit 2; }
-PLATFORM=$1
+usage="usage: sabeel-ci native-build android|ios <dir> [--fresh]"
+FRESH=false
+args=()
+for arg in "$@"; do
+  case "$arg" in
+    --fresh) FRESH=true ;;
+    -*) echo "native-build: unknown option $arg ($usage)" >&2; exit 2 ;;
+    *) args+=("$arg") ;;
+  esac
+done
+[ "${#args[@]}" -eq 2 ] || { echo "native-build: $usage" >&2; exit 2; }
+PLATFORM=${args[0]}
 case "$PLATFORM" in
   android | ios) ;;
   *) echo "native-build: $usage" >&2; exit 2 ;;
 esac
-mkdir -p "$2"
-OUT=$(cd "$2" && pwd)
+: "${CI_TOOLS:?run this as sabeel-ci native-build}"
+mkdir -p "${args[1]}"
+OUT=$(cd "${args[1]}" && pwd)
+ON_CI=false
+[ "${GITHUB_ACTIONS:-}" = true ] && ON_CI=true
+
+# ------------------------------------------------------------ kept builds
+
+# A build product into a directory: ditto on macOS, which keeps a bundle's
+# metadata as Xcode wrote it.
+copy_into() {
+  rm -rf "${2:?}/$(basename "$1")"
+  if command -v ditto >/dev/null 2>&1; then ditto "$1" "$2/$(basename "$1")"; else cp -a "$1" "$2/"; fi
+}
+
+# Keep the product under its key, and the newest three of this shelf.
+keep() {
+  [ -n "$KEPT" ] || return 0
+  rm -rf "$KEPT"
+  mkdir -p "$KEPT"
+  copy_into "$1" "$KEPT"
+  # shellcheck disable=SC2012 # the shelf's directories are fingerprint keys, never odd names
+  ls -1dt "$(dirname "$KEPT")"/*/ | tail -n +4 | while read -r old; do rm -rf "$old"; done
+}
+
+
+KEPT=""
+if ! $ON_CI; then
+  # NATIVE_BUILD_KEY: a test's stand-in for the fingerprint.
+  key=${NATIVE_BUILD_KEY:-$(node "$CI_TOOLS/scripts/native-fingerprint.mjs" debug --key "$PLATFORM")}
+  name=$(node -p "require('./ci-tools.json').name")
+  shelf="${SABEEL_BUILD_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/sabeel-ci/native-builds}/$name/$PLATFORM-$(uname -s)"
+  KEPT="$shelf/$key"
+  if ! $FRESH && [ -d "$KEPT" ] && [ -n "$(ls -A "$KEPT")" ]; then
+    product=$(find "$KEPT" -mindepth 1 -maxdepth 1 | head -1)
+    copy_into "$product" "$OUT"
+    touch "$KEPT"
+    echo "native-build: these native inputs were built before ($key); --fresh builds again" >&2
+    echo "$OUT/$(basename "$product")"
+    exit 0
+  fi
+fi
+
+# ---------------------------------------------------------------- android
 
 if [ "$PLATFORM" = android ]; then
-  # Gradle's daemon and a Kotlin compile daemon stay resident after a build,
-  # 5 GB between them, beside the emulator, Firebase's emulators and Metro: on
-  # a 16 GB runner that ran memory out and GitHub shut the runner down. Kotlin
-  # compiles inside Gradle's process, and the daemon stops once the APK exists.
-  ( cd app/android \
-      && ./gradlew assembleDebug -PreactNativeArchitectures=x86_64 -Pkotlin.compiler.execution.strategy=in-process --quiet \
-      && ./gradlew --stop --quiet )
+  # Kotlin compiles inside Gradle's process rather than in a second daemon.
+  # On a runner the daemon stops once the APK exists: Gradle's and Kotlin's
+  # daemons, 5 GB between them, beside the emulator, Firebase's emulators and
+  # Metro ran a 16 GB runner out of memory, and GitHub shut it down. Not
+  # here: `--stop` stops every checkout's daemon of this Gradle version, and
+  # the next build of any of them starts cold; an idle one stops itself after
+  # 15 minutes (~/.gradle/gradle.properties).
+  (cd app/android && ./gradlew assembleDebug -PreactNativeArchitectures=x86_64 -Pkotlin.compiler.execution.strategy=in-process --quiet)
+  if $ON_CI; then (cd app/android && ./gradlew --stop --quiet); fi
   apk=$(find app/android/app/build/outputs/apk/debug -name '*.apk' | grep -E 'x86_64|app-debug' | head -1)
   [ -n "$apk" ] || { echo "native-build: the build made no debug APK" >&2; exit 1; }
   cp "$apk" "$OUT/app-debug.apk"
+  keep "$OUT/app-debug.apk"
   echo "$OUT/app-debug.apk"
   exit 0
 fi
 
+# -------------------------------------------------------------------- ios
+
 # The iOS project is generated by `pods`: a prebuild scoped to iOS (app/ios/ is
-# a build product) and the pods the committed Podfile.lock pins. The build
-# targets one simulator, as xcodebuild needs, which native-e2e then boots
-# (lib/ios-simulator.sh); it need not be running to be built for.
-[ "$(uname)" = Darwin ] || { echo "native-build: ios needs macOS and Xcode" >&2; exit 2; }
-: "${CI_TOOLS:?run this as sabeel-ci native-build}"
-# shellcheck source-path=SCRIPTDIR source=lib/ios-simulator.sh
-. "$CI_TOOLS/scripts/lib/ios-simulator.sh"
-udid=$(ios_simulator)
-bash "$CI_TOOLS/scripts/pods.sh" >&2
-workspace=$(find app/ios -maxdepth 1 -name '*.xcworkspace' | head -1)
-scheme=$(basename "$workspace" .xcworkspace)
-derived=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/native-build-ios.XXXXXX")
-xcodebuild -workspace "$workspace" -scheme "$scheme" -configuration Debug -sdk iphonesimulator \
-  -destination "id=$udid" -derivedDataPath "$derived" CODE_SIGNING_ALLOWED=NO -quiet build >&2
-app=$(find "$derived/Build/Products/Debug-iphonesimulator" -maxdepth 1 -name '*.app' | head -1)
-[ -n "$app" ] || { echo "native-build: the build made no .app" >&2; exit 1; }
-rm -rf "${OUT:?}/$(basename "$app")"
-ditto "$app" "$OUT/$(basename "$app")"
-rm -rf "$derived"
+# a build product) and the pods the committed Podfile.lock pins.
+case "$(uname)" in
+  Darwin)
+    # The build targets one simulator, as xcodebuild needs, which native-e2e
+    # then boots (lib/ios-simulator.sh); it need not be running to be built for.
+    # shellcheck source-path=SCRIPTDIR source=lib/ios-simulator.sh
+    . "$CI_TOOLS/scripts/lib/ios-simulator.sh"
+    udid=$(ios_simulator)
+    bash "$CI_TOOLS/scripts/pods.sh" >&2
+    workspace=$(find app/ios -maxdepth 1 -name '*.xcworkspace' | head -1)
+    scheme=$(basename "$workspace" .xcworkspace)
+    derived=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/native-build-ios.XXXXXX")
+    xcodebuild -workspace "$workspace" -scheme "$scheme" -configuration Debug -sdk iphonesimulator \
+      -destination "id=$udid" -derivedDataPath "$derived" CODE_SIGNING_ALLOWED=NO -quiet build >&2
+    app=$(find "$derived/Build/Products/Debug-iphonesimulator" -maxdepth 1 -name '*.app' | head -1)
+    ;;
+  Linux)
+    # x86Sim's toolchain: its CocoaPods (through `pods`), then its build of
+    # the CocoaPods workspace, for the simulator. Sentry's Xcode wrapper
+    # uploads source maps through `sentry-cli react-native xcode`, which
+    # Linux's sentry-cli lacks; a debug build has none to upload.
+    command -v x86sim >/dev/null 2>&1 || { echo "native-build: ios on Linux needs x86sim on PATH (ci-tools README, \"An iPhone on Linux\")" >&2; exit 2; }
+    bash "$CI_TOOLS/scripts/pods.sh" >&2
+    log=$(mktemp "${TMPDIR:-/tmp}/native-build-ios.XXXXXX")
+    if ! SENTRY_DISABLE_AUTO_UPLOAD=true x86sim dev build app --platform ios 2>&1 | tee "$log" >&2; then
+      echo "native-build: x86sim's build failed (above; its full log is ~/.cache/x86sim/dev/build-app.log)" >&2
+      rm -f "$log"
+      exit 1
+    fi
+    app=$(sed -n 's/^app: //p' "$log" | tail -1)
+    rm -f "$log"
+    derived=""
+    ;;
+  *) echo "native-build: ios needs macOS and Xcode, or Linux and x86Sim" >&2; exit 2 ;;
+esac
+[ -n "$app" ] && [ -d "$app" ] || { echo "native-build: the build made no .app" >&2; exit 1; }
+# An app iOS would stop as it opens is no build to install or keep.
+node "$CI_TOOLS/scripts/lib/ios-sdk.mjs" "$app" >/dev/null || exit 1
+copy_into "$app" "$OUT"
+[ -z "$derived" ] || rm -rf "$derived"
+keep "$OUT/$(basename "$app")"
 echo "$OUT/$(basename "$app")"

@@ -40,7 +40,7 @@ const MOVED = LOCK.replace('ExpoFont (57.0.1)', 'ExpoFont (57.0.4)');
  * STUB_REFUSE is set, as CocoaPods does once a local pod's version moved; pod
  * update writes STUB_PODS.
  */
-function mac() {
+function mac(os = 'Darwin') {
   const root = mkdtempSync(join(tmpdir(), 'pods-'));
   fixtures.push(root);
   mkdirSync(join(root, 'app'));
@@ -49,11 +49,16 @@ function mac() {
   const stub = (name, body) => writeFileSync(join(root, 'stubs', name), `#!/usr/bin/env node
 require('node:fs').appendFileSync(${JSON.stringify(join(root, 'tools.log'))}, ${JSON.stringify(name)} + ' ' + process.argv.slice(2).join(' ') + '\\n');
 ${body}\n`, { mode: 0o755 });
-  stub('uname', "console.log('Darwin');");
+  stub('uname', `console.log(${JSON.stringify(os)});`);
   stub('npx', "require('node:fs').mkdirSync('ios', { recursive: true });");
   stub('pod', `const [task] = process.argv.slice(2);
 if (task === 'install' && process.env.STUB_REFUSE) process.exit(1);
 if (process.env.STUB_PODS) require('node:fs').writeFileSync('Podfile.lock', process.env.STUB_PODS);`);
+  // x86Sim's CocoaPods on Linux, which writes a build-phase script as CocoaPods does.
+  stub('x86sim', `const fs = require('node:fs');
+fs.mkdirSync('Pods/Target Support Files/hermes-engine', { recursive: true });
+fs.writeFileSync('Pods/Target Support Files/hermes-engine/hermes-engine-xcframeworks.sh', '#!/bin/sh\\nfunction on_error {\\n');
+if (process.env.STUB_PODS) fs.writeFileSync('Podfile.lock', process.env.STUB_PODS);`);
   const run = (env = {}, ...args) => spawnSync('bash', [pods, ...args], {
     cwd: root, encoding: 'utf8',
     env: { PATH: `${join(root, 'stubs')}:${dirname(process.execPath)}:/usr/bin:/bin`, ...env },
@@ -63,6 +68,15 @@ if (process.env.STUB_PODS) require('node:fs').writeFileSync('Podfile.lock', proc
 }
 
 describe('pods', () => {
+  it("on Linux installs through x86Sim's CocoaPods and points its scripts at bash", () => {
+    const { root, run, tools } = mac('Linux');
+    const result = run({ STUB_PODS: LOCK });
+    expect(result.status, result.stderr).toBe(0);
+    expect(tools()).toEqual(['uname -s', 'npx --no-install expo prebuild --platform ios --no-install', 'x86sim dev pod . install --repo-update']);
+    const script = readFileSync(join(root, 'app/ios/Pods/Target Support Files/hermes-engine/hermes-engine-xcframeworks.sh'), 'utf8');
+    expect(script.split('\n')[0]).toBe('#!/bin/bash');
+  });
+
   it('installs the pods the lock pins into a regenerated app/ios', () => {
     const { run, tools, lock } = mac();
     const result = run({}, '--check');

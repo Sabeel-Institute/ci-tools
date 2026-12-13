@@ -80,6 +80,8 @@ esac`);
     meminfo,
     inotify,
     cgroups,
+    env,
+    state,
     calls: () => (existsSync(join(state, 'calls.log')) ? readFileSync(join(state, 'calls.log'), 'utf8').trim().split('\n') : []),
     run: (...args) => {
       const result = spawnSync('bash', [script, ...args], { encoding: 'utf8', env, cwd: home });
@@ -329,6 +331,44 @@ describe('iphone-linux app', () => {
     const p = phone({ artifact: '12345\n', limits: limits([]) });
     expect(p.run('app', '--sha', sha, '--dir', join(p.home, 'd')).status).toBe(1);
     expect(p.calls().filter((c) => c.includes('install'))).toEqual([]);
+  });
+});
+
+describe('iphone-linux build', () => {
+  /** native-build stood in for: it prints the .app it would make. */
+  function built(p) {
+    const tools = join(p.home, 'tools');
+    mkdirSync(join(tools, 'scripts'), { recursive: true });
+    writeFileSync(join(tools, 'scripts/native-build.sh'), `echo "native-build $*" >> "${p.state}/calls.log"; echo "$2/Example.app"\n`);
+    writeFileSync(join(p.home, 'ci-tools.json'), '{"name":"example"}');
+    return (...args) => {
+      const result = spawnSync('bash', [script, 'build', ...args], { encoding: 'utf8', env: { ...p.env, CI_TOOLS: tools }, cwd: p.home });
+      return { ...result, text: result.stdout + result.stderr };
+    };
+  }
+
+  it('builds here and installs on the running phone', () => {
+    const p = phone();
+    const result = built(p)();
+    expect(result.status, result.text).toBe(0);
+    expect(p.calls()).toContain(`native-build ios ${join(p.home, '.cache/sabeel-ci/iphone-linux/example')}`);
+    expect(p.calls()).toContain(`--phone p install ${join(p.home, '.cache/sabeel-ci/iphone-linux/example/Example.app')}`);
+    expect(result.text).toContain('installed ');
+  });
+
+  it('builds with the phone off and says how to install, passing --fresh on', () => {
+    const p = phone({ limits: limits([]) });
+    const result = built(p)('--fresh');
+    expect(result.status, result.text).toBe(0);
+    expect(p.calls().find((c) => c.startsWith('native-build'))).toMatch(/ --fresh$/);
+    expect(p.calls().some((c) => c.includes(' install '))).toBe(false);
+    expect(result.text).toContain('the phone is off');
+  });
+
+  it('refuses an unknown argument', () => {
+    const result = built(phone())('--fast');
+    expect(result.status).toBe(1);
+    expect(result.text).toContain('build: unknown argument --fast');
   });
 });
 

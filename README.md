@@ -116,7 +116,7 @@ the pre-merge SDK check names it with the `npm install` that takes it.
 | `install-maestro` | Maestro at a checksum-pinned version; prints its bin directory |
 | `ios-boot` | Start booting the iPhone simulator `native-build` and `native-e2e` use, and return at once: the Native workflow's first iOS step, so the eleven minutes a new simulator keeps a CI Mac busy pass under the setup |
 | `iphone-linux doctor\|start\|stop\|app\|tap\|dismiss-toasts\|open` | The debug app on an iPhone simulator on Linux (x86Sim) ("An iPhone on Linux" below); never beside an Android emulator or another iPhone ("This machine" below) |
-| `native-build android\|ios <dir>` | The debug app the flows install: `<dir>/app-debug.apk` for the Android emulator, or `<dir>/<App>.app` for the iOS simulator (macOS) |
+| `native-build android\|ios <dir> [--fresh]` | The debug app the flows install: `<dir>/app-debug.apk` for the Android emulator, or `<dir>/<App>.app` for an iOS simulator (Xcode on macOS, x86Sim on Linux). Off CI it keeps the last three builds per app and platform under their native fingerprint (`~/.cache/sabeel-ci/native-builds`) and reuses one instead of building, unless `--fresh`; only on CI does it stop the Gradle daemon, which locally would stop every checkout's |
 
 ### Push
 
@@ -454,7 +454,8 @@ in.
 
 ## An iPhone on Linux
 
-The debug app Native builds runs on an iPhone simulator on a Linux machine,
+The debug app runs on an iPhone simulator on a Linux machine, built by
+Native or built here,
 against Metro and the app's emulators there, through
 [x86Sim](https://github.com/x86sim) (Apple's iOS runtime on x86-64,
 translated, on the CPU). It is for seeing and driving a change on an iPhone
@@ -468,6 +469,7 @@ failed quietly; everything else is x86sim's own commands.
 | `iphone-linux start [--user-override]` | Boots the phone unless it runs, and waits for its home screen; never beside an Android emulator, another iPhone or the films' narration without `--user-override` |
 | `iphone-linux stop` | Stops the phone |
 | `iphone-linux app [--sha <commit>] [--dir <dir>]` | Downloads `native-ios-app-<commit>` (HEAD unless given) and installs it on the running phone |
+| `iphone-linux build [--fresh]` | Builds the debug app on this machine (`native-build ios`, below) and installs it on the running phone; a build of the same native inputs is reused unless `--fresh` |
 | `iphone-linux tap <text> [--then <text>]` | Taps the first element matching the text; refuses a disabled one, saying what is there; with `--then`, waits for what the tap should show and taps once more if it does not |
 | `iphone-linux dismiss-toasts` | Closes React Native's LogBox toasts, which cover the tab bar and the bottom buttons |
 | `iphone-linux open <url> --ready <text>` | Opens a URL or deep link once the text is on screen: one sent while the JavaScript loads is dropped without a word |
@@ -497,6 +499,31 @@ its setup. Then:
   was taken with the NVIDIA driver broken by a library and kernel module
   version mismatch (`nvidia-smi` failing). Whether `mtlvk` could use a
   working GPU is untested (`x86sim gpu list`).
+
+**Building the app here.** `iphone-linux build` (or `native-build ios
+<dir>`) makes the same debug app as the Native workflow's iOS job, without a
+Mac and without waiting for one: `pods` installs the pods
+`app/Podfile.lock` pins through x86Sim's CocoaPods, then `x86sim dev build`
+compiles the CocoaPods workspace for the simulator. Measured on Kanban from
+a checkout with no `app/ios`: 6 minutes 7 seconds, pods included, 1236
+compile steps, 0.9 GB at most. Only a native change needs one: a debug app
+loads its JavaScript from Metro. It needs `x86sim dev setup cocoapods` once,
+and on Linux:
+
+- CocoaPods' build-phase scripts say `#!/bin/sh` and use bash; Ubuntu's
+  `/bin/sh` is dash. `pods` points them at bash.
+- Sentry's Xcode step calls `sentry-cli react-native xcode`, which Linux's
+  sentry-cli lacks; the build turns its upload off
+  (`SENTRY_DISABLE_AUTO_UPLOAD`), as a debug build has none to make.
+- **The SDK.** x86Sim builds against the SDK of the Xcode.xip it was set up
+  from: iOS 27.2 here, where GitHub's `macos-26` runners link against 26.5.
+  An app linked against the iOS 27 SDK that has not adopted the scene life
+  cycle (`UIApplicationSceneManifest`) is stopped by UIKit as it opens, with
+  no message. `native-build` reads the linked SDK and refuses such an app,
+  saying so. The way through is an Xcode 26 SDK for x86Sim (`x86sim account
+  download-xcode 26.x`, then `x86sim dev setup sdk --xip <it>`), or the app
+  moving to the scene life cycle, which it needs anyway once the Native
+  workflow's Xcode links against the iOS 27 SDK.
 
 **What it holds up.** Measured over 38 minutes of heavy use on 10 cores and
 15 GB, with the app's emulators, Metro, a web dev server and a Chrome tab

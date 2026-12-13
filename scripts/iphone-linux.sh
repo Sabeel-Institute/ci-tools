@@ -6,6 +6,7 @@ set -euo pipefail
 #   sabeel-ci iphone-linux start [--user-override]
 #   sabeel-ci iphone-linux stop
 #   sabeel-ci iphone-linux app [--sha <commit>] [--dir <dir>]
+#   sabeel-ci iphone-linux build [--fresh]
 #   sabeel-ci iphone-linux tap <text> [--then <text>]
 #   sabeel-ci iphone-linux dismiss-toasts
 #   sabeel-ci iphone-linux open <url> --ready <text>
@@ -33,6 +34,11 @@ set -euo pipefail
 #                    installs it. The commit is HEAD unless given; an artifact
 #                    lives 7 days and exists for a main push or a pull request
 #                    whose iOS job ran.
+#   build            builds the debug app here (native-build ios: x86Sim's
+#                    CocoaPods and build, about six minutes from nothing)
+#                    and installs it when the phone runs. A build of the
+#                    same native inputs is kept and reused, so only a native
+#                    change builds again; a JavaScript change needs none.
 #   tap              taps the first element whose text matches, and refuses a
 #                    disabled one; with --then, waits for what the tap should
 #                    show and taps once more if it does not (the first tap
@@ -53,7 +59,7 @@ cmd=${1:-}
 [ $# -gt 0 ] && shift
 
 usage() {
-  sed -n '5,11p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '5,12p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 die() { echo "iphone-linux: $*" >&2; exit 1; }
@@ -268,11 +274,31 @@ open_url() {
   sim open "$url" >/dev/null
 }
 
+build() {
+  need_x86sim
+  local fresh=() made name
+  case "${1:-}" in
+    '') ;;
+    --fresh) fresh=(--fresh) ;;
+    *) die "build: unknown argument $1 (build [--fresh])" ;;
+  esac
+  name=$(node -p "require('./ci-tools.json').name")
+  made=$(bash "$CI_TOOLS/scripts/native-build.sh" ios "${XDG_CACHE_HOME:-$HOME/.cache}/sabeel-ci/iphone-linux/$name" ${fresh[@]+"${fresh[@]}"}) ||
+    die "the build failed (above)"
+  if phone_running; then
+    sim install "$made" >/dev/null || die "x86sim could not install $made (above)"
+    echo "installed $made on $phone"
+  else
+    echo "built $made; the phone is off: npx sabeel-ci iphone-linux start, then build again to install it (the build is kept)"
+  fi
+}
+
 case $cmd in
   doctor) options "$@"; doctor ;;
   start) options "$@"; start ;;
   stop) [ $# = 0 ] || die "stop: unknown argument $1"; stop ;;
   app) app "$@" ;;
+  build) build "$@" ;;
   tap) tap "$@" ;;
   dismiss-toasts) dismiss_toasts ;;
   open) open_url "$@" ;;

@@ -9,6 +9,21 @@ Unreleased
   with an optional ``prefix``); ``--only`` names films for R2. **Breaking:**
   ``films.site`` is now ``films.publish.firebase``.
 
+- The iPhone debug app builds on Linux: ``native-build ios`` uses x86Sim's
+  CocoaPods (through ``pods``) and ``x86sim dev build``, and
+  ``iphone-linux build`` builds and installs it on the phone. ``pods``
+  points CocoaPods' build-phase scripts at bash, which they assume, as
+  Ubuntu's ``/bin/sh`` is dash. ``native-build`` refuses an app iOS would
+  stop as it opens: one linked against the iOS 27 SDK without the scene
+  life cycle (``scripts/lib/ios-sdk.mjs``).
+
+- ``native-build`` keeps the last three builds per app and platform off CI,
+  under their native fingerprint, and reuses one instead of building
+  (``--fresh`` builds anyway); ``native-fingerprint debug --key <platform>``
+  prints that key alone. It stops the Gradle daemon only on CI: locally
+  ``--stop`` stopped every checkout's daemon, and the next build of each
+  started cold.
+
 - ``machine`` shows what runs on the machine, in every user's session,
   how much memory each holds, and whether an Android emulator, the iPhone
   or the narration may start now (``--json`` for a script). Every refusal
