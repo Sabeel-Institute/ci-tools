@@ -113,7 +113,7 @@ the pre-merge SDK check names it with the `npm install` that takes it.
 | `native-e2e [--ios] [--build <dir>] [--seed <script>] [--clean-status-bar] [flow]` | The Maestro flows in `maestro/` against the debug build in `<dir>` (from `native-build`), or one it builds, and the app's emulators, seeded by `scripts/seed-emulators.mjs` or `<script>` run with `SEED_STRICT=1` (a seed that skips a step it could not do must fail when that is set), on the one booted Android device or an iPhone simulator (`IOS_SIMULATOR` names the model, such as `iPhone 17 Pro Max`); `--clean-status-bar` shows 9:41 with full signal and battery, for store screenshots, and puts the status bar back after; screenshots, Maestro's report and the logs in `shots/native/`, `resources.log` among them: memory, swap, disk, load and the largest processes every 20 s, also printed to the job's log in CI, where a runner shut down for running out of memory cannot lose it. A flow that fails runs once more on its own, with the flows a run that ended early never reached; one that passes then is named flaky (`shots/native/flaky.txt`, and a warning on the GitHub job), and the run passes. The second try's report and screens are in `report-retry.xml` and `retry/`. A `--build` inside `shots/native/`, which each run clears, is refused. Copies the flows' shared steps from ci-tools' `maestro/` into `maestro/ci-tools/` (ignored by Git) for each run |
 | `install-maestro` | Maestro at a checksum-pinned version; prints its bin directory |
 | `ios-boot` | Start booting the iPhone simulator `native-build` and `native-e2e` use, and return at once: the Native workflow's first iOS step, so the eleven minutes a new simulator keeps a CI Mac busy pass under the setup |
-| `iphone-linux doctor\|start\|app\|tap\|dismiss-toasts\|open` | The debug app on an iPhone simulator on Linux (agent-sim) ("An iPhone on Linux" below); never beside an Android emulator ("This machine" below) |
+| `iphone-linux doctor\|start\|stop\|app\|tap\|dismiss-toasts\|open` | The debug app on an iPhone simulator on Linux (x86Sim) ("An iPhone on Linux" below); never beside an Android emulator or another iPhone ("This machine" below) |
 | `native-build android\|ios <dir>` | The debug app the flows install: `<dir>/app-debug.apk` for the Android emulator, or `<dir>/<App>.app` for the iOS simulator (macOS) |
 
 ### Push
@@ -404,7 +404,8 @@ What holds the most, measured here:
 - **One phone at a time**: one Android emulator or one iPhone simulator,
   across every app's sessions. `emulator headless` and `window` refuse
   beside any Android emulator, an iPhone simulator or the narration;
-  `iphone-linux start` refuses beside an Android emulator or the narration.
+  `iphone-linux start` refuses beside an Android emulator, another iPhone
+  (any user's) or the narration.
   What runs may be another session's: use it, or ask before stopping it.
 - **The narration runs alone.** `films tts` and `films asr` refuse beside a
   phone, Firebase emulators or each other.
@@ -440,47 +441,54 @@ from x86Sim's systemd slice, whoever's session it runs in.
 
 The debug app Native builds runs on an iPhone simulator on a Linux machine,
 against Metro and the app's emulators there, through
-[agent-sim](https://github.com/Developing-Gamer/agent-sim) (x86Sim runs
-Apple's iOS runtime on x86-64, translated, on the CPU). It is for seeing and
-driving a change on an iPhone while it is written; the iPhone flows that
-Native runs on main stay the release gate.
+[x86Sim](https://github.com/x86sim) (Apple's iOS runtime on x86-64,
+translated, on the CPU). It is for seeing and driving a change on an iPhone
+while it is written; the iPhone flows that Native runs on main stay the
+release gate. `iphone-linux` holds this machine's rules and the steps that
+failed quietly; everything else is x86sim's own commands.
 
 | Command | What it does |
 |---|---|
-| `iphone-linux doctor [--user-override]` | The inotify limit, no Android emulator or films' narration running (a warning instead with `--user-override`), memory, and agent-sim's own checks; exits 1 on a blocker |
-| `iphone-linux start [--user-override]` | Boots the phone unless it runs, never beside an Android emulator or the films' narration without `--user-override`: `agent-sim up` on a running phone reboots it (45 s) and drops the app |
+| `iphone-linux doctor [--user-override]` | x86sim, the phone, the inotify limit, nothing beside it (a warning instead with `--user-override`), memory, x86sim's host limits and its own `check`; exits 1 on a blocker |
+| `iphone-linux start [--user-override]` | Boots the phone unless it runs, and waits for its home screen; never beside an Android emulator, another iPhone or the films' narration without `--user-override` |
+| `iphone-linux stop` | Stops the phone |
 | `iphone-linux app [--sha <commit>] [--dir <dir>]` | Downloads `native-ios-app-<commit>` (HEAD unless given) and installs it on the running phone |
-| `iphone-linux tap <text> [--then <text>]` | Taps the first element matching the text; refuses a disabled one; with `--then`, waits for what the tap should show and taps once more if it does not |
+| `iphone-linux tap <text> [--then <text>]` | Taps the first element matching the text; refuses a disabled one, saying what is there; with `--then`, waits for what the tap should show and taps once more if it does not |
 | `iphone-linux dismiss-toasts` | Closes React Native's LogBox toasts, which cover the tab bar and the bottom buttons |
 | `iphone-linux open <url> --ready <text>` | Opens a URL or deep link once the text is on screen: one sent while the JavaScript loads is dropped without a word |
 
-**The machine.** x86-64 Ubuntu 24.04, 8 or more cores, 16 GB, about 45 GB of
-disk (x86Sim's data 31 GB, Apple's iOS runtime 8 GB, caches), and sudo once.
-Install and set up as agent-sim's README says ("Quick start": its installer,
-then `agent-sim setup`, run from a terminal because the build packages and
-x86Sim's setuid launcher ask for sudo). Then:
+The phone is `sabeel` (`SABEEL_IPHONE` names another), one for every app, as
+`tb_emu` is.
 
+**The machine.** x86-64 Linux, 8 or more cores, 16 GB, about 45 GB of disk
+(x86Sim's data 31 GB, Apple's iOS runtime 8 GB, caches), and sudo once for
+its setup. Then:
+
+- **`x86sim` on PATH**: link its AppImage as `~/.local/bin/x86sim`
+  (`ln -sfn <the AppImage> ~/.local/bin/x86sim`). It runs from any directory.
+- **The phone**: `x86sim device create --model "iPhone 17 Pro" sabeel`.
+  `doctor` says so when it is missing.
 - **Raise `fs.inotify.max_user_instances` to 1024.** The phone's processes
   hold about forty, so at the default 128 the Firebase emulators, a web
   server and Metro die with `EMFILE` while it runs, and each of them reports
   its own file, not the limit. `doctor` checks it and prints the line.
-- Set `AGENT_SIM_HOST_MEMORY=0` for setup to skip its zram swap on a machine
-  that already has swap. Setup keeps a user session (linger) for x86Sim's
-  sockets and services.
+- **x86Sim's own limits** (`x86sim limits`) refuse a boot below 3 GB free
+  memory, and `x86sim limits check sabeel` says why. While disk swap is on,
+  x86Sim gives the phone no swap at all (`X86SIM_DEVICE_SWAP=auto`): its
+  memory stays in RAM, and the rest of the machine swaps for it.
 - The graphics driver is irrelevant. The phone draws through `mtlvk` on
   lavapipe, Mesa's CPU Vulkan: `libvulkan_lvp.so` is the only Vulkan library
   its process maps (checked in `/proc/<pid>/maps`), and every measurement here
   was taken with the NVIDIA driver broken by a library and kernel module
-  version mismatch (`nvidia-smi` failing). `agent-sim doctor`'s "Vulkan
-  driver" line only checks that some ICD file exists. Whether `mtlvk` could
-  use a working GPU is untested.
+  version mismatch (`nvidia-smi` failing). Whether `mtlvk` could use a
+  working GPU is untested (`x86sim gpu list`).
 
 **What it holds up.** Measured over 38 minutes of heavy use on 10 cores and
 15 GB, with the app's emulators, Metro, a web dev server and a Chrome tab
-open running: the phone's unit 6.5 GB at rest and 8.1 GB at
-most, available memory 5.1 GB at its lowest (6.4 GB on average), load 2.1 on
-average and 8.1 during a boot or restore. It never boots beside an Android
-emulator ("This machine" below).
+open running: the phone 6.5 GB at rest and 8.1 GB at most, available memory
+5.1 GB at its lowest (6.4 GB on average), load 2.1 on average and 8.1 during
+a boot or restore. It never boots beside an Android emulator ("This machine"
+above).
 
 **Running the app.**
 
@@ -489,10 +497,10 @@ npx sabeel-ci iphone-linux doctor
 npx sabeel-ci iphone-linux start
 npx sabeel-ci iphone-linux app                 # the debug app of HEAD
 # the app's emulators and its Metro, as its own docs say, then:
-agent-sim launch <bundle id>
-agent-sim snapshot                             # the screen as text, with @e refs
+x86sim --phone sabeel launch <bundle id>
+x86sim --phone sabeel snapshot                 # the screen as text, with @e refs
 npx sabeel-ci iphone-linux tap "Open board" --then "Board notes"
-agent-sim screenshot -o shot.png               # -o, not a positional path
+x86sim --phone sabeel screenshot shot.png
 ```
 
 The simulator reaches this machine as `127.0.0.1` and `localhost`, so Metro on
@@ -509,34 +517,32 @@ the out-of-process photo and file pickers about 10 s. Eleven of twelve
 round trips (open a board, come back) took 3.2 to 3.4 s; the first, after a
 relaunch, took 12.8 s with its first tap lost.
 
-**What agent-sim does that is worth knowing.**
+**x86sim's commands worth knowing** (`x86sim --help`; each takes `--phone
+sabeel`; `x86sim mcp` serves the same to an agent as MCP tools):
 
 | Command | Notes |
 |---|---|
-| `snapshot`, `tap`, `type`, `scroll`, `swipe`, `pinch` | The accessibility tree as text; `tap` takes a label, an `@e` ref or a point; `--hold-ms` is a long press. Rich-text editor content and the mention popover are not in the tree: read the stored result, or screenshot |
-| `screenshot -o <file>`, `--compare <baseline> [--mask x,y,w,h] [--diff <png>]` | PNG at 804x1748; the compare gives a visual regression check. A landscape screenshot is written sideways |
-| `record -o <file> --secs N --fps N` | MP4 of the screen. It blocks for its length, so start it in the background; frames show transitions mid-way |
-| `push <bundle id> <payload.json>` | A simulated push banner: tapping it opens the card the payload's data names, whether the app was in the background or stopped. It tests the app's routing, not APNs delivery: the debug build is unsigned and has no `aps-environment` entitlement, so no device token exists on it |
+| `snapshot`, `find`, `tap`, `type --into`, `fill`, `scroll-to`, `swipe`, `long-press` | The accessibility tree as text, and acting on an element by its label, `@e` ref or `id:`. Rich-text editor content and the mention popover are not in the tree: read the stored result, or screenshot |
+| `wait-for`, `expect` | Wait for an element, or check it (`--enabled`, `--value`, `--count`); `expect` fails saying what is there instead |
+| `tap X Y` | Device pixels, not the snapshot's points: three to a point on an iPhone 17 Pro |
+| `screenshot <file>`, `compare <baseline.png>` | A PNG; a visual regression check with masks and a diff image |
+| `record start <file.mp4>` / `record stop` | MP4 of the screen in the background |
+| `push <bundle id> <payload.json>` | A simulated push banner: tapping it opens the card the payload's data names. It tests the app's routing, not APNs delivery: the debug build is unsigned and has no `aps-environment` entitlement, so no device token exists on it |
 | `open <url>` | A deep link opens the app on the screen; an `https://` URL opens Safari, which reaches the real internet |
-| `files push`, `addmedia`, `privacy`, `clipboard`, `appearance`, `env` | Files app and Photos content, permission grants without a prompt, the clipboard, light or dark, text size (`--content-size`), language, time zone, location, status bar |
-| `rotate left\|right`, `press home\|lock` | Lock keeps notifications on the lock screen; a swipe up from the bottom unlocks |
-| `snapshot-phone save\|restore <name>` | The phone's whole state: save 65 s and about 1 GB, restore 120 s, the app and its sign-in back. Stops and reboots the phone |
-| `artifacts collect <dir> --bundle-id <id>` | Screenshot, snapshot, logs, crash report and device state with an index, in 3 s: what a failed run uploads |
-| `serve --listen 127.0.0.1:7979` | The phone in a browser tab with input back; its token is printed once and stays out of logs and chat |
+| `env`, `privacy`, `addmedia`, `documents`, `pbcopy`, `location` | Light or dark, text size, language, time zone, status bar and location in one call; permission grants without a prompt; Photos and Files content; the clipboard |
+| `saved save\|restore`, `erase` | The phone's whole state under a name (the phone off), and back; or back to new |
+| `logs <bundle id>`, `capture` | The app's log and its last crash report, symbolicated; a folder with the screen, video, snapshot, logs and state for a failed run |
+| `serve` | The phone in a browser tab with input back |
 
 **Where it differs from a phone, so a result is not misread.**
 
 - No camera. An app that presents the camera without checking availability
   aborts on the simulator, as it does on Apple's.
-- `tap` says "tapped" for a disabled element, and `type` says "typed N
-  characters" with no field focused. Neither is an error: use `tap` here
-  (disabled refused), and read the screen after typing.
-- A crash report is an unsymbolicated guest backtrace with no exception
-  reason; the Metro log has the JavaScript side.
+- Use `type --into <field>`: plain `type` writes wherever the focus is.
+- The Metro log has the JavaScript side of a crash; `x86sim logs <bundle
+  id>` the native side.
 - Right after a restore SpringBoard and Spotlight ran at 70 to 90 percent of
   a core each; take timings once that has passed.
-- Stopping an app and starting it again at once can kill the new process
-  (agent-sim issue 6): wait two seconds between `terminate` and `launch`.
 - Editing a module that runs `initializeAuth` (the app's `firebase.ts`, or
   anything it imports, such as its env module) while the app runs re-runs it
   and shows an `auth/already-initialized` red box. It is a development-only
@@ -548,9 +554,11 @@ relaunch, took 12.8 s with its first tap lost.
 - Reminders, Messages and other apps that need an Apple Account do not work
   past their first screen. Safari and Files do.
 
-**Network conditions.** agent-sim has no command for them, and the phone
-shares this machine's network, so `tc` would slow everything and needs root.
-What works, from the app's side:
+**Network conditions.** The phone shares this machine's network, so `tc`
+would slow everything and needs root. `x86sim net mock` answers an app's
+URLSession requests with a status, a body, latency or a failure; it is
+untested against the apps' Firebase traffic. What works, from the app's
+side:
 
 - Pause the emulator the app talks to by pid (`kill -STOP`, and `-CONT` to
   resume; the pid from the app's `scripts/lib/procs.sh`, never a pattern). A

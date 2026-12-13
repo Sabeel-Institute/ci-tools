@@ -4,6 +4,16 @@ Changelog
 Unreleased
 ----------
 
+- ``iphone-linux`` drives x86Sim directly (``x86sim`` on PATH), not
+  agent-sim: x86sim's own commands read the screen, act on elements,
+  install a CI artifact and keep host limits, so the layer between went.
+  The phone is ``sabeel`` (``SABEEL_IPHONE``), shared by every app; the
+  new ``stop`` stops it. ``start`` waits for the home screen and refuses
+  beside another iPhone too, this user's under another name or another
+  user's; ``doctor`` adds x86sim's ``limits check`` and ``check``. ``tap``
+  refuses a disabled or missing element through ``x86sim expect``, saying
+  what is there instead.
+
 - ``emulator kill`` and ``shot`` act on the one emulator running, and
   refuse to guess between two, naming their serials: ``kill`` stopped
   ``emulator-5554`` unless told otherwise, which with two running may be

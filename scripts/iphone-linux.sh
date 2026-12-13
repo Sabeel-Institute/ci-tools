@@ -1,41 +1,42 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# The app's iPhone debug build on an iPhone simulator on Linux (agent-sim):
+# The app's iPhone debug build on an iPhone simulator on Linux (x86Sim):
 #
 #   sabeel-ci iphone-linux doctor [--user-override]
 #   sabeel-ci iphone-linux start [--user-override]
+#   sabeel-ci iphone-linux stop
 #   sabeel-ci iphone-linux app [--sha <commit>] [--dir <dir>]
 #   sabeel-ci iphone-linux tap <text> [--then <text>]
 #   sabeel-ci iphone-linux dismiss-toasts
 #   sabeel-ci iphone-linux open <url> --ready <text>
 #
-# agent-sim (github.com/Developing-Gamer/agent-sim) is installed by its own
-# setup, which needs sudo once; README.md, "An iPhone on Linux", has the
-# whole path. These commands are the parts that failed quietly while the
-# path was walked, each measured:
+# x86Sim (its AppImage, as `x86sim` on PATH) runs Apple's iOS runtime on
+# x86-64; README.md, "An iPhone on Linux", has the setup. Everything else is
+# x86sim's own commands (`x86sim --phone <name> snapshot`, `screenshot`,
+# `launch`, ...). These are the parts that failed quietly, or that this
+# machine's rules need, each measured:
 #
-#   doctor           what must hold before the phone runs: the inotify limit
-#                    (at 128 the Firebase emulators, a web server and Metro
-#                    die with EMFILE, the phone alone holds about forty), no
-#                    Android emulator or films' narration beside it (README,
-#                    "This machine"), agent-sim's own checks. Memory is a
-#                    warning: the phone peaks near 8 GB.
-#   start            boots the phone unless it runs, and refuses to boot it
-#                    beside an Android emulator or the films' narration.
-#                    `agent-sim up` on a running phone reboots it (45 s) and
-#                    drops the app. --user-override, for doctor and start,
-#                    boots beside them, only when the user has asked for that
-#                    in so many words.
+#   doctor           what must hold before the phone runs: x86sim, the phone,
+#                    the inotify limit (at 128 the Firebase emulators, a web
+#                    server and Metro die with EMFILE, the phone alone holds
+#                    about forty), nothing beside it (README, "This
+#                    machine"), x86sim's host limits and its own checks.
+#                    Memory is a warning: the phone peaks near 8 GB, and
+#                    x86Sim lets it no swap while disk swap is on.
+#   start            boots the phone unless it runs, and waits for its home
+#                    screen. Refuses beside an Android emulator, another
+#                    iPhone or the films' narration. --user-override, for
+#                    doctor and start, boots beside them, only when the user
+#                    has asked for that in so many words.
+#   stop             stops the phone.
 #   app              downloads Native's `native-ios-app-<commit>` artifact and
 #                    installs it. The commit is HEAD unless given; an artifact
 #                    lives 7 days and exists for a main push or a pull request
 #                    whose iOS job ran.
-#   tap              taps the first element whose text matches. agent-sim
-#                    reports "tapped" for a disabled element and for a tap
-#                    that went nowhere, so this refuses a disabled one and,
-#                    with --then, waits for what the tap should show and taps
-#                    once more if it does not (the first tap after a
-#                    transition or a toast is sometimes lost: 1 in 12).
+#   tap              taps the first element whose text matches, and refuses a
+#                    disabled one; with --then, waits for what the tap should
+#                    show and taps once more if it does not (the first tap
+#                    after a transition or a toast is sometimes lost: 1 in 12).
 #   dismiss-toasts   closes React Native's LogBox toasts, which cover the tab
 #                    bar and the bottom buttons. A debug build on a simulator
 #                    shows one for every unsigned-build notification error.
@@ -43,24 +44,26 @@ set -euo pipefail
 #                    screen. A link sent while the JavaScript is still loading
 #                    is dropped without a word.
 #
-# AGENT_SIM_DEVICE names the phone (default p). Test hooks: INOTIFY_FILE,
-# MEMINFO, STOP_AT_MEMORY_GB, TOAST_SETTLE_S, CGROUP_ROOT.
+# SABEEL_IPHONE names the phone (default sabeel), shared by every app as
+# tb_emu is. Test hooks: INOTIFY_FILE, MEMINFO, STOP_AT_MEMORY_GB,
+# TOAST_SETTLE_S, CGROUP_ROOT, BOOT_WAIT_S.
 
 export PATH="$HOME/.local/bin:$PATH"
 cmd=${1:-}
 [ $# -gt 0 ] && shift
 
 usage() {
-  sed -n '3,9p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '5,11p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 die() { echo "iphone-linux: $*" >&2; exit 1; }
-need_agent_sim() {
-  command -v agent-sim >/dev/null 2>&1 || die "agent-sim is not on PATH (setup: README.md, \"An iPhone on Linux\")"
+need_x86sim() {
+  command -v x86sim >/dev/null 2>&1 || die "x86sim is not on PATH (setup: ci-tools README, \"An iPhone on Linux\")"
 }
 # shellcheck source-path=SCRIPTDIR source=lib/heavy.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib/heavy.sh"
-phone=${AGENT_SIM_DEVICE:-p}
+phone=${SABEEL_IPHONE:-sabeel}
+sim() { x86sim --phone "$phone" "$@"; }
 
 override=0
 options() {
@@ -73,15 +76,44 @@ options() {
   done
 }
 
-# What the phone must not run beside: an Android emulator, the films' narration.
-beside() { heavy | awk '$1 == "android" || $1 == "narration"'; }
-phone_running() {
-  agent-sim status 2>/dev/null | awk -F'\t' -v p="$phone" '$1 == p && $2 == "running" { found = 1 } END { exit !found }'
+# This user's phones booted or booting, one name a line.
+running_phones() {
+  x86sim limits --json | node -e '
+    let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
+      const u = JSON.parse(s).usage;
+      for (const p of [...u.running, ...u.starting]) console.log(p);
+    });'
+}
+phone_running() { running_phones | grep -qxF -- "$phone"; }
+
+# What the phone must not run beside, described: an Android emulator, the
+# films' narration, another iPhone (this user's under another name, or in
+# another user's session).
+beside() {
+  local line kind rest name mine
+  mine="user@$(id -u).service"
+  while read -r line; do
+    read -r kind rest <<<"$line"
+    case $kind in
+      android | narration) heavy_describe "$line" ;;
+      iphone) case $rest in */"$mine"/*) ;; *) echo "$(heavy_describe "$line") in another user's session" ;; esac ;;
+    esac
+  done < <(heavy)
+  while read -r name; do
+    [ -n "$name" ] && [ "$name" != "$phone" ] && echo "another iPhone simulator, $name"
+  done < <(running_phones)
+  return 0
 }
 
 doctor() {
-  need_agent_sim
+  need_x86sim
   local failed=0 limit want=1024 avail busy line
+  if x86sim device path "$phone" >/dev/null 2>&1; then
+    echo "ok    phone $phone exists"
+  else
+    echo "fail: no phone named $phone; make it: x86sim device create --model \"iPhone 17 Pro\" $phone" >&2
+    failed=1
+  fi
   limit=$(cat "${INOTIFY_FILE:-/proc/sys/fs/inotify/max_user_instances}")
   if [ "$limit" -lt "$want" ]; then
     echo "fail: fs.inotify.max_user_instances is $limit, the phone needs $want or more; as root:" >&2
@@ -92,13 +124,13 @@ doctor() {
   fi
   busy=$(beside)
   if [ -z "$busy" ]; then
-    echo "ok    no Android emulator or narration running"
+    echo "ok    no Android emulator, other iPhone or narration running"
   else
     while read -r line; do
       if [ "$override" = 1 ]; then
-        echo "warn: --user-override: $(heavy_describe "$line") runs beside the phone; this machine will swap" >&2
+        echo "warn: --user-override: $line runs beside the phone; this machine will swap" >&2
       else
-        echo "fail: $(heavy_describe "$line") is running; the phone never runs beside it unless the user asks (--user-override)" >&2
+        echo "fail: $line is running; the phone never runs beside it unless the user asks (--user-override)" >&2
         failed=1
       fi
     done <<<"$busy"
@@ -106,31 +138,44 @@ doctor() {
   avail=$(awk '/^MemAvailable/ { printf "%.1f", $2 / 1048576 }' "${MEMINFO:-/proc/meminfo}")
   if phone_running; then
     echo "ok    phone $phone is running; ${avail} GB available"
-  elif awk -v a="$avail" -v w="${STOP_AT_MEMORY_GB:-8}" 'BEGIN { exit !(a < w) }'; then
-    echo "warn: ${avail} GB available and the phone peaks near 8 GB; it will swap" >&2
   else
-    echo "ok    ${avail} GB available"
+    if awk -v a="$avail" -v w="${STOP_AT_MEMORY_GB:-8}" 'BEGIN { exit !(a < w) }'; then
+      echo "warn: ${avail} GB available and the phone peaks near 8 GB, none of it swapped; the rest of the machine will swap" >&2
+    else
+      echo "ok    ${avail} GB available"
+    fi
+    if ! line=$(x86sim limits check "$phone" 2>&1); then
+      echo "fail: x86sim would not boot it now: $line" >&2
+      failed=1
+    fi
   fi
-  agent-sim doctor || failed=1
+  x86sim check >/dev/null 2>&1 || { echo "fail: x86sim check fails; run it for the reason" >&2; failed=1; }
   return $failed
 }
 
 start() {
-  need_agent_sim
+  need_x86sim
   if phone_running; then
     echo "phone $phone is already running"
     return
   fi
-  local busy line
+  local busy
   busy=$(beside)
   if [ -n "$busy" ]; then
     if [ "$override" = 0 ]; then
-      while read -r line; do echo "iphone-linux: $(heavy_describe "$line") is running" >&2; done <<<"$busy"
+      while read -r line; do echo "iphone-linux: $line is running" >&2; done <<<"$busy"
       die "the phone never boots beside it (ci-tools README, \"This machine\"); it may be another session's: ask before stopping it. Only when the user has asked for both at once: --user-override"
     fi
     echo "--user-override: booting the phone beside what runs; this machine will swap" >&2
   fi
-  agent-sim up
+  x86sim start "$phone" || die "x86sim refused to boot $phone (above)"
+  sim wait home "${BOOT_WAIT_S:-300}" >/dev/null || die "$phone showed no home screen after ${BOOT_WAIT_S:-300} s"
+  echo "phone $phone is up"
+}
+
+stop() {
+  need_x86sim
+  if phone_running; then x86sim stop "$phone"; else echo "phone $phone is not running"; fi
 }
 
 app() {
@@ -142,7 +187,7 @@ app() {
       *) die "app: unknown argument $1" ;;
     esac
   done
-  need_agent_sim
+  need_x86sim
   command -v gh >/dev/null 2>&1 || die "gh is not on PATH"
   [ -n "$sha" ] || sha=$(git rev-parse HEAD)
   [[ $sha =~ ^[0-9a-f]{40}$ ]] || die "--sha must be a full 40-character commit, not \"$sha\""
@@ -155,7 +200,7 @@ app() {
   app_dir=$(find "$dir" -maxdepth 3 -name '*.app' -type d)
   [ "$(printf '%s\n' "$app_dir" | grep -c .)" = 1 ] || die "expected one .app in the artifact, found: ${app_dir:-none}"
   phone_running || die "phone $phone is not running (sabeel-ci iphone-linux start)"
-  agent-sim install "$app_dir"
+  sim install "$app_dir"
   echo "installed $app_dir"
 }
 
@@ -169,25 +214,34 @@ tap() {
       *) die "tap: unknown argument $1" ;;
     esac
   done
-  need_agent_sim
-  line=$(agent-sim snapshot | grep -F -i -m1 -- "$text" || true)
-  [ -n "$line" ] || die "nothing on screen matches \"$text\""
-  case $line in *" disabled "*) die "\"$text\" is disabled: $line" ;; esac
-  agent-sim tap "$text" >/dev/null
+  need_x86sim
+  # expect fails, saying what is there instead, when nothing matches or it is disabled
+  line=$(sim expect "$text" --enabled --timeout 5 2>&1 | head -1) || die "cannot tap \"$text\": $line"
+  sim tap "$text" >/dev/null
   [ -n "$then" ] || return 0
-  agent-sim wait "$then" --timeout 8 >/dev/null 2>&1 && return 0
+  sim wait-for "$then" --timeout 8 >/dev/null 2>&1 && return 0
   echo "iphone-linux: \"$then\" not shown after tapping \"$text\"; tapping once more" >&2
-  agent-sim tap "$text" >/dev/null
-  agent-sim wait "$then" --timeout 15 >/dev/null 2>&1 || die "\"$then\" not shown after tapping \"$text\" twice"
+  sim tap "$text" >/dev/null
+  sim wait-for "$then" --timeout 15 >/dev/null 2>&1 || die "\"$then\" not shown after tapping \"$text\" twice"
+}
+
+# Device pixels per point: x86sim's `tap X Y` takes pixels, a snapshot gives points.
+scale() {
+  local points pixels
+  points=$(sim snapshot 2>/dev/null | awk 'NR == 1 && match($0, / [0-9]+x[0-9]+ pt /) { split(substr($0, RSTART + 1), a, "x"); print a[1] }')
+  pixels=$(x86sim device list | awk -v p="$phone" '$NF == p { for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]+x[0-9]+$/) { split($i, a, "x"); print a[1]; exit } }')
+  [ -n "$points" ] && [ -n "$pixels" ] || die "cannot tell the screen's scale of $phone"
+  echo $((pixels / points))
 }
 
 dismiss_toasts() {
-  local x=369 round y
-  need_agent_sim
+  local x=369 round y k
+  need_x86sim
+  k=$(scale)
   for round in 1 2 3 4 5 6; do
-    y=$(agent-sim snapshot | awk 'match($0, /^@e[0-9]+ element "!, /) { if (match($0, /\([0-9]+,[0-9]+\)$/)) { split(substr($0, RSTART + 1, RLENGTH - 2), p, ","); print p[2]; exit } }')
+    y=$(sim snapshot 2>/dev/null | awk 'match($0, /^@e[0-9]+ [a-z]+ "!, /) { if (match($0, /\([0-9]+,[0-9]+\)$/)) { split(substr($0, RSTART + 1, RLENGTH - 2), p, ","); print p[2]; exit } }')
     [ -n "$y" ] || return 0
-    agent-sim tap "$x" "$y" >/dev/null
+    sim tap $((x * k)) $((y * k)) >/dev/null
     sleep "${TOAST_SETTLE_S:-1}"
   done
   die "a toast is still on screen after $((round)) dismissals"
@@ -204,14 +258,15 @@ open_url() {
     esac
   done
   [ -n "$ready" ] || die "open needs --ready <text>: a link sent while the app loads is dropped"
-  need_agent_sim
-  agent-sim wait "$ready" --timeout 60 >/dev/null 2>&1 || die "\"$ready\" not on screen after 60 s"
-  agent-sim open "$url"
+  need_x86sim
+  sim wait-for "$ready" --timeout 60 >/dev/null 2>&1 || die "\"$ready\" not on screen after 60 s"
+  sim open "$url" >/dev/null
 }
 
 case $cmd in
   doctor) options "$@"; doctor ;;
   start) options "$@"; start ;;
+  stop) [ $# = 0 ] || die "stop: unknown argument $1"; stop ;;
   app) app "$@" ;;
   tap) tap "$@" ;;
   dismiss-toasts) dismiss_toasts ;;
