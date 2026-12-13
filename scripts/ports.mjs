@@ -1,20 +1,20 @@
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from '../lib/config.mjs';
-import { emulatorProject, ports, suitePorts } from '../lib/ports.mjs';
+import { METRO, emulatorProject, ports, suitePorts } from '../lib/ports.mjs';
 
 /**
- * The app's emulator and dev-server ports (lib/ports.mjs), for shell scripts
+ * The app's emulator and dev-server ports (lib/ports.mjs), and Metro's, for shell scripts
  * and people: the one place a port is read from, so no script states one.
  *
  *   sabeel-ci ports            # every port and its name, one per line
- *   sabeel-ci ports <name>     # one port: WEB_PORT=$(npx --no sabeel-ci ports web)
+ *   sabeel-ci ports <name>     # one port: WEB_PORT=$(npx --no sabeel-ci ports web); metro is 8081
  *   sabeel-ci ports --suite    # what an emulator run binds, which free-emulator-ports frees
  *   sabeel-ci ports --project  # the emulators' project, demo-sabeel-<name>
  */
 function main(args) {
   const settings = config();
-  const all = ports(settings);
+  const all = { ...ports(settings), metro: METRO };
   if (args.length === 0) {
     for (const [name, port] of Object.entries(all).sort(([, a], [, b]) => a - b)) console.log(`${port} ${name}`);
     return;

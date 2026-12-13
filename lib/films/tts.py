@@ -49,6 +49,7 @@ def main() -> int:
     ap.add_argument("--lines", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--threads", type=int, default=8)
+    ap.add_argument("--instruct", default=INSTRUCT, help="how the 1.7B model speaks (ci-tools.json films.instruct)")
     args = ap.parse_args()
     if args.threads < 1:
         print("--threads must be at least 1", file=sys.stderr)
@@ -82,7 +83,7 @@ def main() -> int:
             text=line["text"],
             language="English",
             speaker=args.speaker,
-            instruct=INSTRUCT if args.model == "1.7B" else None,
+            instruct=args.instruct if args.model == "1.7B" else None,
         )
         audio = np.asarray(wavs[0], dtype=np.float32)
         sf.write(path, audio, sr)

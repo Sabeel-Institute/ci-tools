@@ -4,6 +4,113 @@ Changelog
 Unreleased
 ----------
 
+- ``sabeel-ci workflows`` also writes ``.github/actionlint.yaml`` from
+  ``workflows/actionlint.yaml``, and ``--check`` and ``check-app`` report it
+  missing or changed: actionlint 1.7.12 does not know the ``xcode-27``
+  runner label and fails every workflow that names it.
+
+- The Mac jobs run on GitHub's ``xcode-27`` image instead of ``macos-26``:
+  iPhone builds link against the iOS 27 SDK, which App Store Connect
+  requires from April 2027. An Expo SDK 57 app needs expo-build-properties'
+  ``ios.enableSceneSupport`` first, or iOS stops it as it opens;
+  ``native-build`` refuses such a build and says so. ``RECIPES`` is 2, so
+  no build linked against the iOS 26 SDK is reused. **Breaking** for an
+  app that has not turned on scene support.
+
+- ``scripts/lib/procs.sh`` holds what an app's ``scripts/dev.sh`` needs to
+  start and stop its own jobs: ``dev_launch`` (a process group of its
+  own, recorded in a pids file), ``dev_stop`` (exactly those groups, then
+  the checkout's ports checked), ``dev_wait_url`` and
+  ``dev_wait_auth_trigger``.
+
+- The films recorder carries what Kanban's and the LMS's own recorders
+  did: shared ``checkbox``, ``select``, ``rightClick``, ``longPress``,
+  ``drag`` and ``chooseFile``; an app's ``helpers`` get the shared ones
+  (``base``) to build on; a film's ``open(t)`` walks to where its
+  narration starts, filmed and cut; the module's ``permission`` sets what
+  ``Notification.permission`` reads; ``extras`` are files made another way
+  that ``films publish`` sends with the set. ``films tts`` takes
+  ``--only``.
+
+- ``films publish`` sends the films to a Firebase Hosting site or a
+  Cloudflare R2 bucket, as ``films.publish`` names (``firebase``, or ``r2``
+  with an optional ``prefix``); ``--only`` names films for R2. **Breaking:**
+  ``films.site`` is now ``films.publish.firebase``.
+
+- The iPhone debug app builds on Linux: ``native-build ios`` uses x86Sim's
+  CocoaPods (through ``pods``) and ``x86sim dev build``, and
+  ``iphone-linux build`` builds and installs it on the phone. ``pods``
+  points CocoaPods' build-phase scripts at bash, which they assume, as
+  Ubuntu's ``/bin/sh`` is dash. ``native-build`` refuses an app iOS would
+  stop as it opens: one linked against the iOS 27 SDK without the scene
+  life cycle (``scripts/lib/ios-sdk.mjs``).
+
+- ``native-build`` keeps the last three builds per app and platform off CI,
+  under their native fingerprint, and reuses one instead of building
+  (``--fresh`` builds anyway); ``native-fingerprint debug --key <platform>``
+  prints that key alone. It stops the Gradle daemon only on CI: locally
+  ``--stop`` stopped every checkout's daemon, and the next build of each
+  started cold.
+
+- ``machine`` shows what runs on the machine, in every user's session,
+  how much memory each holds, and whether an Android emulator, the iPhone
+  or the narration may start now (``--json`` for a script). Every refusal
+  reads one rule table (``may_start_beside`` in ``scripts/lib/heavy.sh``),
+  which also counts a Gradle daemon and Metro as allowed beside a phone.
+  A start takes a lock until its phone or model shows, so two starts in
+  the same second can no longer both find the machine free.
+
+- ``listeners`` shows what holds the app's ports and Metro's, with each
+  process's directory and command. ``ports metro`` is Metro's port
+  (8081), the one an app's scripts read instead of writing it out.
+  ``scripts/lib/procs.sh`` holds the process helpers (who holds a port, a
+  process's directory, a process tree, stopping by pid) for ci-tools' and
+  the apps' shell scripts, which source it from the installed package
+  instead of keeping their own copies.
+
+- ``free-emulator-ports`` (and so ``emulators`` and ``test-emulator``,
+  which free the ports first) stops only leftovers: emulators that descend
+  from a live ``firebase emulators:start|exec`` are this checkout's
+  running suite, so it names them and fails, and ``--stop-running`` stops
+  them too. A test run started beside ``npm run emulators`` stopped the
+  dev suite under the person using it.
+
+- ``iphone-linux`` drives x86Sim directly (``x86sim`` on PATH), not
+  agent-sim: x86sim's own commands read the screen, act on elements,
+  install a CI artifact and keep host limits, so the layer between went.
+  The phone is ``sabeel`` (``SABEEL_IPHONE``), shared by every app; the
+  new ``stop`` stops it. ``start`` waits for the home screen and refuses
+  beside another iPhone too, this user's under another name or another
+  user's; ``doctor`` adds x86sim's ``limits check`` and ``check``. ``tap``
+  refuses a disabled or missing element through ``x86sim expect``, saying
+  what is there instead.
+
+- ``emulator kill`` and ``shot`` act on the one emulator running, and
+  refuse to guess between two, naming their serials: ``kill`` stopped
+  ``emulator-5554`` unless told otherwise, which with two running may be
+  another session's, and ``shot`` failed with two attached.
+
+- Every app renders its films' narration with ``films tts`` and ``films
+  asr``, not a copy of the scripts: a films module that exports only
+  ``films`` is enough for them (``checkLines``), and ``ci-tools.json``'s
+  ``films.instruct`` says how the narration speaks. ``films.site`` is
+  needed only by ``films publish``. ``films`` refuses an unknown flag, a
+  flag of another task, or one without its value: ``tts --only a`` was
+  ignored.
+
+- One phone at a time on the shared Linux machine, held by the commands
+  rather than the apps' docs: ``emulator headless`` and ``window`` refuse
+  beside any Android emulator, an iPhone simulator or the films'
+  narration, not only beside the same AVD; ``iphone-linux start`` refuses
+  beside an Android emulator (``doctor`` reported it, nothing stopped the
+  boot); ``films tts`` and ``asr`` refuse beside a phone, Firebase
+  emulators or each other. ``--user-override`` runs beside them, when the
+  user asks for that. ``emulator --read-only`` boots a copy that forgets
+  its changes, the only way to run two copies of one AVD.
+  ``scripts/lib/heavy.sh`` finds what runs, a phone by x86Sim's slice,
+  whoever's session it is in. The README's "This machine" holds the
+  machine's memory facts and these rules, once for every app.
+
 - ``iphone-linux`` runs the iPhone debug app on an iPhone simulator on Linux
   (agent-sim): ``doctor`` (the inotify limit, no Android emulator beside it,
   memory), ``start`` (never reboots a running phone), ``app`` (Native's

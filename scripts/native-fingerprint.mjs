@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
  *
  *   sabeel-ci native-fingerprint debug     # the debug apps native-build makes for the flows
  *   sabeel-ci native-fingerprint release   # the release builds ci-premerge compiles
+ *   sabeel-ci native-fingerprint debug --key android   # that key alone (native-build's local reuse)
  *
  * Prints one key per platform and, in GitHub Actions, writes them to the
  * step's outputs as `android` and `ios`. A debug build loads its JavaScript
@@ -31,8 +32,12 @@ import { fileURLToPath } from 'node:url';
  * each platform again for a number.
  */
 
-/** Raise one when native-build (debug) or ci-premerge's compile (release) changes what it makes. */
-export const RECIPES = { debug: 1, release: 1 };
+/**
+ * Raise one when native-build (debug) or ci-premerge's compile (release)
+ * changes what it makes. 2: the Mac jobs moved to Xcode 27, so a kept iOS
+ * build linked against the iOS 26 SDK is never reused.
+ */
+export const RECIPES = { debug: 2, release: 2 };
 export const PLATFORMS = ['android', 'ios'];
 
 /**
@@ -54,15 +59,20 @@ export function fingerprintOptions(kind, platform, skips) {
 export const cacheKey = (kind, platform, hash) => `native-${kind}-${platform}-${hash}`;
 
 async function main(args) {
-  const [kind] = args;
-  if (args.length !== 1 || !(kind in RECIPES)) {
-    console.error(`usage: sabeel-ci native-fingerprint ${Object.keys(RECIPES).join('|')}`);
+  const [kind, flag, only] = args;
+  const keyOnly = flag === '--key';
+  if (!(kind in RECIPES) || !(args.length === 1 || (args.length === 3 && keyOnly && PLATFORMS.includes(only)))) {
+    console.error(`usage: sabeel-ci native-fingerprint ${Object.keys(RECIPES).join('|')} [--key ${PLATFORMS.join('|')}]`);
     process.exit(2);
   }
   const { createFingerprintAsync, SourceSkips } = createRequire(resolve('app/package.json'))('@expo/fingerprint');
-  for (const platform of PLATFORMS) {
+  for (const platform of keyOnly ? [only] : PLATFORMS) {
     const { hash, sources } = await createFingerprintAsync(resolve('app'), fingerprintOptions(kind, platform, SourceSkips));
     const key = cacheKey(kind, platform, hash);
+    if (keyOnly) {
+      console.log(key);
+      continue;
+    }
     console.log(`${platform}: ${key} (${sources.length} sources)`);
     if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `${platform}=${key}\n`);
   }

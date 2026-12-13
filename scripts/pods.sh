@@ -2,7 +2,9 @@
 set -euo pipefail
 
 # The app's pods, installed into a freshly generated app/ios against the
-# committed app/Podfile.lock. Needs macOS, Xcode and CocoaPods.
+# committed app/Podfile.lock. Needs macOS, Xcode and CocoaPods, or on Linux
+# x86Sim's CocoaPods (`x86sim dev setup cocoapods`), for a simulator build
+# there (native-build ios).
 #
 #   sabeel-ci pods            prebuild, then install the pods the lock pins
 #   sabeel-ci pods --check    and fail unless they are the pods installed
@@ -28,7 +30,16 @@ case "$mode" in
   *) echo "pods: unknown option $mode ($usage)" >&2; exit 2 ;;
 esac
 [ "$#" -le 1 ] || { echo "pods: one option at most ($usage)" >&2; exit 2; }
-[ "$(uname -s)" = Darwin ] || { echo "pods: needs macOS, Xcode and CocoaPods" >&2; exit 2; }
+OS=$(uname -s)
+if [ "$OS" = Darwin ]; then
+  pod() { command pod "$@"; }
+elif command -v x86sim >/dev/null 2>&1; then
+  # x86Sim's pinned Ruby and CocoaPods, with its Linux shims, run in app/ios.
+  pod() { x86sim dev pod . "$@"; }
+else
+  echo "pods: needs macOS, Xcode and CocoaPods, or x86sim on Linux" >&2
+  exit 2
+fi
 [ -f app/Podfile.lock ] || { echo "pods: there is no app/Podfile.lock to install against" >&2; exit 1; }
 
 # ALWAYS --platform ios: prebuild is clean by default, and a bare one would
@@ -43,6 +54,14 @@ if ! (cd app/ios && pod install --repo-update); then
   [ "${#local_pods[@]}" -gt 0 ] || { echo "pods: pod install failed, and the lock names no pod built from node_modules" >&2; exit 1; }
   echo "pods: pod install refused the lock; updating the ${#local_pods[@]} pods built from node_modules" >&2
   (cd app/ios && pod update --no-repo-update "${local_pods[@]}")
+fi
+
+# CocoaPods writes its build-phase scripts for a Mac, where /bin/sh is bash;
+# they use bash's `function` and `set -o pipefail`. Linux's /bin/sh is often
+# dash, which stops at the first (exit 127, "function: not found"), so on
+# Linux they name bash.
+if [ "$OS" != Darwin ]; then
+  find "app/ios/Pods/Target Support Files" -name '*.sh' -exec sed -i '1s|^#!/bin/sh$|#!/bin/bash|' {} +
 fi
 
 pods_of() { sed -n '/^PODS:/,/^DEPENDENCIES:/p' "$1"; }

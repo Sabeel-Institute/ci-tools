@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { config, findRoot, validate } from '../lib/config.mjs';
 import { NETWORK_CLIENT, androidReleaseProblems, hostingProblems, portProblems, problems, pushChannelProblems, vapidKeyProblems } from '../scripts/check-app.mjs';
 import { SDK_DEFAULT } from '../scripts/check-web-push.mjs';
-import { drift, expand, renderAll } from '../scripts/workflows.mjs';
+import { drift, expand, lintSettings, renderAll } from '../scripts/workflows.mjs';
 import { emulatorProject, ports, suitePorts } from '../lib/ports.mjs';
 import { PROJECT_ROOT, SENTRY_AGP, SENTRY_GRADLE } from './fixtures/gradle.mjs';
 import { vapidKey } from './fixtures/push.mjs';
@@ -119,6 +119,7 @@ function app() {
   put('functions/.env.demo-sabeel-example', 'MEDIA_BUCKET=local\n');
   put('.github/dependabot.yml', DEPENDABOT);
   for (const [name, text] of renderAll(full)) put(`.github/workflows/${name}`, text);
+  put('.github/actionlint.yaml', lintSettings());
   put('firebase.json', { hosting: HOSTING, emulators: FIREBASE_EMULATORS });
   put('app/src/env.ts', ENV_TS);
   put('packages/shared/src/constants.ts', "export const EMULATOR_PROJECT_ID = 'demo-sabeel-example';\n");
@@ -301,7 +302,9 @@ describe('the shared workflows', () => {
     rmSync(join(root, '.github/workflows/android.yml'));
     put('.github/workflows/old.yml', '# Rendered from Sabeel-Institute/ci-tools workflows/old.yml by\n');
     put('.github/workflows/app-only.yml', 'the app\'s own\n');
+    rmSync(join(root, '.github/actionlint.yaml'));
     expect(drift(root)).toEqual([
+      '.github/actionlint.yaml is missing',
       '.github/workflows/android.yml is missing',
       '.github/workflows/web.yml differs from ci-tools workflows/web.yml',
       '.github/workflows/old.yml was rendered from a template ci-tools no longer has',

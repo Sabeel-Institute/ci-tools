@@ -108,13 +108,39 @@ const alive = (pid) => {
 describe('sabeel-ci ports', () => {
   it('names every port, one port, what an emulator run binds, or its project', () => {
     const { root, env } = app();
-    expect(sabeel(root, env, 'ports').stdout).toMatch(/^61900 firestore\n61901 firestoreWebsocket\n[\s\S]*61910 web\n[\s\S]*61921 storeAdmin\n$/);
+    expect(sabeel(root, env, 'ports').stdout).toMatch(/^8081 metro\n61900 firestore\n61901 firestoreWebsocket\n[\s\S]*61910 web\n[\s\S]*61921 storeAdmin\n$/);
     expect(sabeel(root, env, 'ports', 'web').stdout).toBe('61910\n');
+    expect(sabeel(root, env, 'ports', 'metro').stdout).toBe('8081\n');
     expect(sabeel(root, env, 'ports', '--project').stdout).toBe('demo-sabeel-example\n');
     expect(sabeel(root, env, 'ports', '--suite').stdout.trim().split(' ').map(Number)).toEqual(suitePorts(full));
     const wrong = sabeel(root, env, 'ports', 'webb');
     expect(wrong.status).toBe(2);
     expect(wrong.stderr).toMatch(/no port named webb; the names are firestore, .*storeAdmin/);
+  });
+});
+
+describe('sabeel-ci listeners', () => {
+  it('names the process, directory and command on each held port, and stops nothing', () => {
+    const { root, env } = app();
+    const holder = sleeper(join(root, 'functions'), 'java');
+    writeFileSync(env.FAKE_SS_TABLE, `61900 ${holder}\n8081 ${holder}\n`);
+    const every = sabeel(root, env, 'listeners');
+    expect(every.status).toBe(0);
+    expect(every.stdout).toContain(`8081   metro              pid ${holder}`);
+    expect(every.stdout).toContain(`61900  firestore          pid ${holder}`);
+    expect(every.stdout).toContain(join(root, 'functions'));
+    expect(every.stdout).not.toContain('free');
+    const some = sabeel(root, env, 'listeners', 'web', '61900');
+    expect(some.stdout).toMatch(/^61910  web +free\n61900  firestore +pid /);
+    expect(alive(holder)).toBe(true);
+  });
+
+  it('says when nothing listens, and refuses a name that is no port', () => {
+    const { root, env } = app();
+    expect(sabeel(root, env, 'listeners').stdout).toBe("nothing listens on this app's ports or Metro's\n");
+    const wrong = sabeel(root, env, 'listeners', 'webb');
+    expect(wrong.status).toBe(2);
+    expect(wrong.stderr).toContain('no port named webb');
   });
 });
 
@@ -152,6 +178,34 @@ describe('sabeel-ci free-emulator-ports', () => {
     expect(result.stderr).toContain('Nothing was stopped. Stop them by pid if they are yours.');
     expect(alive(sibling)).toBe(true);
     expect(alive(leftover)).toBe(true);
+  });
+
+  it("refuses to stop this checkout's running suite unless told to", () => {
+    const { root, env } = app();
+    const pidfile = join(root, 'suite.pid');
+    const suite = Number(execFileSync('bash', ['-c', `cd "$1" && { exec -a "node firebase emulators:start --only firestore" bash -c '(exec -a java sleep 60) & echo $! >"$0"; wait' "$2" >/dev/null 2>&1 & } && echo $!`,
+      '_', root, pidfile], { encoding: 'utf8' }));
+    started.push(suite);
+    for (let i = 0; i < 50 && !existsSync(pidfile); i += 1) execFileSync('sleep', ['0.1']);
+    const emulator = Number(readFileSync(pidfile, 'utf8'));
+    started.push(emulator);
+    writeFileSync(env.FAKE_SS_TABLE, `61903 ${emulator}\n`);
+    const refused = sabeel(root, env, 'free-emulator-ports');
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain(`pid ${suite}, since`);
+    expect(refused.stderr).toContain('free-emulator-ports --stop-running');
+    expect(alive(emulator)).toBe(true);
+    const stopped = sabeel(root, env, 'free-emulator-ports', '--stop-running');
+    expect(stopped.status).toBe(0);
+    expect(stopped.stdout).toContain(`freeing emulator ports; stopping: ${emulator}`);
+    expect(alive(emulator)).toBe(false);
+  });
+
+  it('refuses an unknown option', () => {
+    const { root, env } = app();
+    const result = sabeel(root, env, 'free-emulator-ports', '--all');
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('unknown option --all');
   });
 
   it("stops the functions runtimes a run orphaned in this checkout, and no other's", () => {
@@ -216,8 +270,17 @@ describe('sabeel-ci emulator', () => {
 echo "emulator $*"`);
     return home;
   }
+  /** `ps` answers from $FAKE_PS (pid, program, command line), and the cgroups hold no phone: this host's own emulators stay out of it. */
+  function host(ps = '3 earlyoom /usr/bin/earlyoom --prefer ^(qemu-system-x86|java)$\n') {
+    const home = scratch('ci-tools-host-');
+    tool(join(home, 'bin'), 'ps', 'cat "$FAKE_PS"');
+    tool(join(home, 'bin'), 'ss', 'exit 0');
+    writeFileSync(join(home, 'ps'), ps);
+    mkdirSync(join(home, 'cgroup'));
+    return { PATH: `${join(home, 'bin')}:${process.env.PATH}`, FAKE_PS: join(home, 'ps'), CGROUP_ROOT: join(home, 'cgroup'), HEAVY_LOCK: join(home, 'start.lock'), HEAVY_SHOW_S: '0' };
+  }
   const emulator = (env, ...args) => spawnSync('bash', [join(scripts, 'emulator.sh'), ...args],
-    { env: { ...process.env, SABEEL_AVD: `ci_tools_test_${process.pid}`, ...env }, encoding: 'utf8' });
+    { env: { ...process.env, SABEEL_AVD: `ci_tools_test_${process.pid}`, ...host(), ...env }, encoding: 'utf8' });
 
   it('boots the AVD headless, in software only on a host without KVM', () => {
     const fast = emulator({ ANDROID_HOME: sdk('accel:\n0\nKVM (version 12) is installed and usable.') }, 'headless');
@@ -227,22 +290,23 @@ echo "emulator $*"`);
     expect(slow.stderr).toContain('Falling back to software CPU (-accel off)');
   });
 
-  it('refuses to boot an AVD already running, and names who runs it', () => {
+  it('refuses to boot beside an AVD already running, and names where it was started', () => {
     const avd = `ci_tools_test_${process.pid}`;
     const pid = Number(execFileSync('bash', ['-c', `cd "$1" && { exec -a qemu-system-x86_64 "$2" -e 'setTimeout(() => {}, 60000)' -- -avd ${avd} >/dev/null 2>&1 & } && echo $!`,
       '_', scratch('ci-tools-session-'), process.execPath], { encoding: 'utf8' }));
     started.push(pid);
-    const result = emulator({ ANDROID_HOME: sdk('accel:\n0') }, 'headless');
+    const result = emulator({ ANDROID_HOME: sdk('accel:\n0'), ...host(`${pid} qemu-system-x86 qemu-system-x86_64 -avd ${avd}\n`) }, 'headless');
     expect(result.status).toBe(1);
     expect(result.stdout).toBe('');
-    expect(result.stderr).toMatch(new RegExp(`${avd} is already running: pid ${pid}, started .* in /.*ci-tools-session-`));
+    expect(result.stderr).toMatch(new RegExp(`an Android emulator \\(${avd} rw\\): pid ${pid}, in /.*ci-tools-session-`));
+    expect(result.stderr).toContain('--user-override');
   });
 
   it('says what is missing rather than starting nothing', () => {
     expect(emulator({ ANDROID_HOME: scratch('ci-tools-nosdk-') }, 'headless').stderr).toMatch(/No Android emulator at .*: set ANDROID_HOME/);
     const wrong = emulator({}, 'boot');
     expect(wrong.status).toBe(2);
-    expect(wrong.stderr).toContain('usage: sabeel-ci emulator headless|window|list|shot <name>|kill [serial]');
+    expect(wrong.stderr).toContain('usage: sabeel-ci emulator headless|window [--user-override] [--read-only] | list | shot <name> [serial] | kill [serial]');
     expect(emulator({}, 'shot', '../escape').status).toBe(2);
   });
 });

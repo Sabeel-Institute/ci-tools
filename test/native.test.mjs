@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { debugAppId } from '../scripts/lib/android-app.mjs';
 import { RECIPES, cacheKey, fingerprintOptions } from '../scripts/native-fingerprint.mjs';
 
@@ -71,7 +73,7 @@ describe('the native flows', () => {
     // Adding the label starts them on the pull request's commit.
     expect(workflow).toContain('types: [opened, synchronize, reopened, labeled]');
     expect(workflow).toMatch(/\n {6}platform:\n {8}description: [^\n]+\n {8}type: choice\n {8}options: \[both, android, ios\]\n {8}default: both\n/);
-    expect(workflow).toContain('runs-on: macos-');
+    expect(workflow).toContain('runs-on: xcode-27');
     expect(workflow).toContain('run: sabeel-ci native-e2e --ios --build ~/native-build ${SEED:+--seed "$SEED"} ${CLEAN_STATUS_BAR:+--clean-status-bar} "$FLOWS"\n');
   });
 
@@ -127,7 +129,7 @@ describe('the native flows', () => {
     expect(runner).toContain('apk="$BUILD/app-debug.apk"');
     expect(runner).toContain("app=$(find \"$BUILD\" -maxdepth 1 -name '*.app' | head -1)");
     expect(builder).toContain('cp "$apk" "$OUT/app-debug.apk"');
-    expect(builder).toMatch(/ditto "\$app" "\$OUT\/\$\(basename "\$app"\)"/);
+    expect(builder).toContain('copy_into "$app" "$OUT"');
   });
 
   it('boot the iOS simulator first, and start nothing on the Mac until it has quietened', () => {
@@ -202,10 +204,10 @@ describe('the native flows', () => {
     }
   });
 
-  it('leave no Gradle or Kotlin daemon holding memory once the APK is built', () => {
+  it('leave no Gradle or Kotlin daemon holding memory on a runner once the APK is built', () => {
     // 5 GB between them ran a 16 GB runner out of memory beside the emulator.
     expect(builder).toMatch(/\.\/gradlew assembleDebug [^\n]*-Pkotlin\.compiler\.execution\.strategy=in-process/);
-    expect(builder).toMatch(/assembleDebug [^\n]*\\\n\s+&& \.\/gradlew --stop/);
+    expect(builder).toContain('if $ON_CI; then (cd app/android && ./gradlew --stop --quiet); fi');
   });
 
   it("build the web page's scripts before the seed loads the page", () => {
@@ -348,5 +350,65 @@ describe("Native's iPhone debug app", () => {
     expect(at).toBeLessThan(steps.indexOf('run: sabeel-ci native-e2e --ios'));
     expect(step).toMatch(/uses: actions\/upload-artifact@v\d+\n\s+with:\n\s+name: native-ios-app-\$\{\{ github\.sha \}\}\n\s+path: ~\/native-build\n/);
     expect(step).not.toMatch(/\n\s+if:/);
+  });
+});
+
+describe('native-build android', () => {
+  const bin = fileURLToPath(new URL('../bin/sabeel-ci.mjs', import.meta.url));
+  /** An app whose gradlew logs its arguments and writes a debug APK. */
+  function gradleApp() {
+    const root = mkdtempSync(join(tmpdir(), 'ci-tools-build-'));
+    fixtures.push(root);
+    writeFileSync(join(root, 'ci-tools.json'), JSON.stringify(minimal));
+    mkdirSync(join(root, 'app/android'), { recursive: true });
+    writeFileSync(join(root, 'app/android/gradlew'), `#!/bin/sh
+echo "$*" >> "${root}/gradle.log"
+mkdir -p app/build/outputs/apk/debug && echo "apk $NATIVE_BUILD_KEY" > app/build/outputs/apk/debug/app-debug.apk\n`, { mode: 0o755 });
+    const build = (env, ...args) => spawnSync(process.execPath, [bin, 'native-build', 'android', join(root, 'out'), ...args], {
+      cwd: root, encoding: 'utf8',
+      env: { ...process.env, GITHUB_ACTIONS: '', SABEEL_BUILD_CACHE: join(root, 'kept'), NATIVE_BUILD_KEY: 'native-debug-android-1', ...env },
+    });
+    const gradle = () => { try { return readFileSync(join(root, 'gradle.log'), 'utf8').trim().split('\n'); } catch { return []; } };
+    return { root, build, gradle };
+  }
+
+  it('reuses a build of the same native inputs off CI, and stops no Gradle daemon', () => {
+    const { root, build, gradle } = gradleApp();
+    const first = build({});
+    expect(first.status, first.stderr).toBe(0);
+    expect(first.stdout.trim()).toBe(join(root, 'out/app-debug.apk'));
+    expect(gradle()).toHaveLength(1);
+    expect(gradle()[0]).toMatch(/^assembleDebug /);
+    const again = build({});
+    expect(again.status).toBe(0);
+    expect(again.stderr).toContain('these native inputs were built before (native-debug-android-1)');
+    expect(gradle()).toHaveLength(1);
+    expect(build({}, '--fresh').status).toBe(0);
+    expect(gradle()).toHaveLength(2);
+    expect(build({ NATIVE_BUILD_KEY: 'native-debug-android-2' }).status).toBe(0);
+    expect(gradle()).toHaveLength(3);
+    expect(readFileSync(join(root, 'out/app-debug.apk'), 'utf8')).toBe('apk native-debug-android-2\n');
+  });
+
+  it('keeps the newest three builds of an app and platform', () => {
+    const { root, build } = gradleApp();
+    for (const n of [1, 2, 3, 4]) expect(build({ NATIVE_BUILD_KEY: `native-debug-android-${n}` }).status).toBe(0);
+    const shelf = join(root, 'kept', minimal.name);
+    const [platform] = readdirSync(shelf);
+    expect(readdirSync(join(shelf, platform)).sort()).toEqual(['native-debug-android-2', 'native-debug-android-3', 'native-debug-android-4']);
+  });
+
+  it('on a runner keeps nothing and stops the daemon', () => {
+    const { root, build, gradle } = gradleApp();
+    expect(build({ GITHUB_ACTIONS: 'true' }).status).toBe(0);
+    expect(gradle()).toEqual([expect.stringMatching(/^assembleDebug /), '--stop --quiet']);
+    expect(() => readdirSync(join(root, 'kept'))).toThrow();
+  });
+
+  it('refuses an unknown option', () => {
+    const { build } = gradleApp();
+    const result = build({}, '--fast');
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('unknown option --fast');
   });
 });
