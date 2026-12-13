@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readlinkSync, realpathSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { METRO } from '../lib/ports.mjs';
 
 /**
  * Refuse to start when port 8081 belongs to another project's Metro.
@@ -20,7 +21,7 @@ import { fileURLToPath } from 'node:url';
  * process) counts as foreign. A guard whose failure mode is "all clear" guards
  * nothing.
  */
-export const PORT = 8081;
+export const PORT = METRO;
 const MAC = process.platform === 'darwin';
 const output = (program, args) => execFileSync(program, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
 const unique = (values) => [...new Set(values)];

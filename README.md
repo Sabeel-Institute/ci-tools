@@ -106,7 +106,8 @@ the pre-merge SDK check names it with the `npm install` that takes it.
 | `emulator-secrets` | Write `functions/.secret.local` from `ci.emulatorSecrets`, for an emulator stack the app starts itself (its browser suites; CI's browser job runs it) |
 | `test-emulator` | The functions workspace's emulator suites: `test:emulator:rules` without the Functions emulator, then `test:emulator:functions` with it |
 | `free-emulator-ports [--stop-running]` | Stop this checkout's leftovers on the app's emulator ports, and the functions runtimes they orphaned. A suite this checkout is running on purpose (`npm run emulators` in another terminal) is named and left running, and the command fails; `--stop-running` stops it too |
-| `ports [<name>\|--suite\|--project]` | The app's ports, one of them, those an emulator run binds, or the emulators' project (`demo-sabeel-<name>`) |
+| `ports [<name>\|--suite\|--project]` | The app's ports and Metro's (`metro`, 8081, shared by every app), one of them, those an emulator run binds, or the emulators' project (`demo-sabeel-<name>`) |
+| `listeners [<name>\|<port>…]` | What listens on the app's ports and Metro's: the process, its directory and its command. Named ports are listed free or held. Stops nothing |
 | `jdk21` | The home of a JDK 21 or later, for the emulators (`SABEEL_JDK21_HOME`, `~/opt/jdk-21`, `JAVA_HOME`, `java`) |
 | `emulator headless\|window [--user-override] [--read-only]\|list\|shot <name>\|kill [serial]` | This machine's AVD (`tb_emu`, or `SABEEL_AVD`): boot it, without KVM in software. Refuses beside any Android emulator, an iPhone simulator or the films' narration, and names what runs and where it was started ("This machine" below); `list` names them all |
 | `check-release <aab>` | Five cold starts of a release bundle on an emulator |

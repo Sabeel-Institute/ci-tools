@@ -69,7 +69,7 @@ LOGS="$OUT/logs"
 case "$BUILD/" in
   "$OUT"/*) echo "native-e2e: --build $BUILD is inside shots/native/, which each run clears before it installs; keep the build elsewhere" >&2; exit 2 ;;
 esac
-METRO_PORT=8081
+METRO_PORT=$(node "$CI_TOOLS/scripts/ports.mjs" metro)
 # `ports` reads ci-tools.json through its checks, so the settings below are sound.
 WEB_PORT=$(node "$CI_TOOLS/scripts/ports.mjs" web)
 FIRESTORE_PORT=$(node "$CI_TOOLS/scripts/ports.mjs" firestore)

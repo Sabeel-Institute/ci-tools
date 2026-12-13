@@ -4,6 +4,14 @@ Changelog
 Unreleased
 ----------
 
+- ``listeners`` shows what holds the app's ports and Metro's, with each
+  process's directory and command. ``ports metro`` is Metro's port
+  (8081), the one an app's scripts read instead of writing it out.
+  ``scripts/lib/procs.sh`` holds the process helpers (who holds a port, a
+  process's directory, a process tree, stopping by pid) for ci-tools' and
+  the apps' shell scripts, which source it from the installed package
+  instead of keeping their own copies.
+
 - ``free-emulator-ports`` (and so ``emulators`` and ``test-emulator``,
   which free the ports first) stops only leftovers: emulators that descend
   from a live ``firebase emulators:start|exec`` are this checkout's

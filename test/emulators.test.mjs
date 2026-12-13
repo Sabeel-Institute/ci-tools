@@ -108,13 +108,39 @@ const alive = (pid) => {
 describe('sabeel-ci ports', () => {
   it('names every port, one port, what an emulator run binds, or its project', () => {
     const { root, env } = app();
-    expect(sabeel(root, env, 'ports').stdout).toMatch(/^61900 firestore\n61901 firestoreWebsocket\n[\s\S]*61910 web\n[\s\S]*61921 storeAdmin\n$/);
+    expect(sabeel(root, env, 'ports').stdout).toMatch(/^8081 metro\n61900 firestore\n61901 firestoreWebsocket\n[\s\S]*61910 web\n[\s\S]*61921 storeAdmin\n$/);
     expect(sabeel(root, env, 'ports', 'web').stdout).toBe('61910\n');
+    expect(sabeel(root, env, 'ports', 'metro').stdout).toBe('8081\n');
     expect(sabeel(root, env, 'ports', '--project').stdout).toBe('demo-sabeel-example\n');
     expect(sabeel(root, env, 'ports', '--suite').stdout.trim().split(' ').map(Number)).toEqual(suitePorts(full));
     const wrong = sabeel(root, env, 'ports', 'webb');
     expect(wrong.status).toBe(2);
     expect(wrong.stderr).toMatch(/no port named webb; the names are firestore, .*storeAdmin/);
+  });
+});
+
+describe('sabeel-ci listeners', () => {
+  it('names the process, directory and command on each held port, and stops nothing', () => {
+    const { root, env } = app();
+    const holder = sleeper(join(root, 'functions'), 'java');
+    writeFileSync(env.FAKE_SS_TABLE, `61900 ${holder}\n8081 ${holder}\n`);
+    const every = sabeel(root, env, 'listeners');
+    expect(every.status).toBe(0);
+    expect(every.stdout).toContain(`8081   metro              pid ${holder}`);
+    expect(every.stdout).toContain(`61900  firestore          pid ${holder}`);
+    expect(every.stdout).toContain(join(root, 'functions'));
+    expect(every.stdout).not.toContain('free');
+    const some = sabeel(root, env, 'listeners', 'web', '61900');
+    expect(some.stdout).toMatch(/^61910  web +free\n61900  firestore +pid /);
+    expect(alive(holder)).toBe(true);
+  });
+
+  it('says when nothing listens, and refuses a name that is no port', () => {
+    const { root, env } = app();
+    expect(sabeel(root, env, 'listeners').stdout).toBe("nothing listens on this app's ports or Metro's\n");
+    const wrong = sabeel(root, env, 'listeners', 'webb');
+    expect(wrong.status).toBe(2);
+    expect(wrong.stderr).toContain('no port named webb');
   });
 });
 

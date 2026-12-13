@@ -45,33 +45,12 @@ read -r -a PORTS <<<"$suite"
 ROOT=$(pwd -P)
 CALLER_PIDS=" $$ $PPID "
 
-# Who holds a port: `ss` on Linux, `lsof` on macOS, which has no `ss`. Chosen
-# here rather than inside the helper: an `exit` within `$(...)` ends only the
-# substitution, so a helper that cannot look returns nothing, which reads as
-# "the port is free".
-if command -v ss >/dev/null 2>&1; then
-  pids_on_port() {
-    # Every pid on the line: a socket a parent shares with its fork lists both.
-    ss -lptn "sport = :$1" 2>/dev/null | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u
-  }
-elif command -v lsof >/dev/null 2>&1; then
-  pids_on_port() {
-    lsof -nP -ti "TCP:$1" -sTCP:LISTEN 2>/dev/null | sort -u
-  }
-else
-  echo "free-emulator-ports: neither ss nor lsof found; cannot see who holds a port" >&2
-  exit 1
-fi
-
-# A process's working directory: /proc on Linux, lsof on macOS. Empty when it
-# is gone or not this user's to read.
-cwd_of() {
-  if [ -e "/proc/$1/cwd" ]; then
-    readlink "/proc/$1/cwd" 2>/dev/null
-  else
-    lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p'
-  fi
-}
+# shellcheck source-path=SCRIPTDIR source=lib/procs.sh
+. "$CI_TOOLS/scripts/lib/procs.sh"
+# Checked here rather than inside the helper: an `exit` within `$(...)` ends
+# only the substitution, so a helper that cannot look returns nothing, which
+# reads as "the port is free".
+[ -n "$PORT_TOOL" ] || { echo "free-emulator-ports: neither ss nor lsof found; cannot see who holds a port" >&2; exit 1; }
 
 ours() {
   case "$(cwd_of "$1")" in "$ROOT" | "$ROOT"/*) return 0 ;; esac
@@ -118,7 +97,7 @@ running_suite() {
 victims=()
 strangers=()
 for port in "${PORTS[@]}"; do
-  for pid in $(pids_on_port "$port"); do
+  for pid in $(port_pids "$port"); do
     case "$CALLER_PIDS" in *" $pid "*) continue ;; esac
     if ours "$pid"; then
       victims+=("$pid")
@@ -160,12 +139,12 @@ echo "freeing emulator ports; stopping: $(echo "$uniq_victims" | tr '\n' ' ')"
 kill $uniq_victims 2>/dev/null
 for _ in $(seq 1 20); do
   still=""
-  for port in "${PORTS[@]}"; do still="$still$(pids_on_port "$port")"; done
+  for port in "${PORTS[@]}"; do still="$still$(port_pids "$port")"; done
   [ -z "$still" ] && break
   sleep 0.5
 done
 for port in "${PORTS[@]}"; do
-  for pid in $(pids_on_port "$port"); do
+  for pid in $(port_pids "$port"); do
     case "$CALLER_PIDS" in *" $pid "*) continue ;; esac
     ours "$pid" || continue
     echo "  port $port still held by $pid: SIGKILL"
@@ -177,7 +156,7 @@ sleep 1
 # Verified, not assumed: a port still held here would fail the next run.
 held=""
 for port in "${PORTS[@]}"; do
-  [ -z "$(pids_on_port "$port")" ] || held="$held $port"
+  [ -z "$(port_pids "$port")" ] || held="$held $port"
 done
 if [ -n "$held" ]; then
   echo "free-emulator-ports: still held after SIGKILL:$held" >&2
