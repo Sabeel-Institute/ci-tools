@@ -4,6 +4,11 @@ Changelog
 Unreleased
 ----------
 
+- ``sabeel-ci workflows`` also writes ``.github/actionlint.yaml`` from
+  ``workflows/actionlint.yaml``, and ``--check`` and ``check-app`` report it
+  missing or changed: actionlint 1.7.12 does not know the ``xcode-27``
+  runner label and fails every workflow that names it.
+
 - The Mac jobs run on GitHub's ``xcode-27`` image instead of ``macos-26``:
   iPhone builds link against the iOS 27 SDK, which App Store Connect
   requires from April 2027. An Expo SDK 57 app needs expo-build-properties'
