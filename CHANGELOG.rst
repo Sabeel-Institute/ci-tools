@@ -4,6 +4,14 @@ Changelog
 Unreleased
 ----------
 
+- ``machine`` shows what runs on the machine, in every user's session,
+  how much memory each holds, and whether an Android emulator, the iPhone
+  or the narration may start now (``--json`` for a script). Every refusal
+  reads one rule table (``may_start_beside`` in ``scripts/lib/heavy.sh``),
+  which also counts a Gradle daemon and Metro as allowed beside a phone.
+  A start takes a lock until its phone or model shows, so two starts in
+  the same second can no longer both find the machine free.
+
 - ``listeners`` shows what holds the app's ports and Metro's, with each
   process's directory and command. ``ports metro`` is Metro's port
   (8081), the one an app's scripts read instead of writing it out.

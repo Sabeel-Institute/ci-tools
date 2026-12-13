@@ -274,9 +274,10 @@ echo "emulator $*"`);
   function host(ps = '3 earlyoom /usr/bin/earlyoom --prefer ^(qemu-system-x86|java)$\n') {
     const home = scratch('ci-tools-host-');
     tool(join(home, 'bin'), 'ps', 'cat "$FAKE_PS"');
+    tool(join(home, 'bin'), 'ss', 'exit 0');
     writeFileSync(join(home, 'ps'), ps);
     mkdirSync(join(home, 'cgroup'));
-    return { PATH: `${join(home, 'bin')}:${process.env.PATH}`, FAKE_PS: join(home, 'ps'), CGROUP_ROOT: join(home, 'cgroup') };
+    return { PATH: `${join(home, 'bin')}:${process.env.PATH}`, FAKE_PS: join(home, 'ps'), CGROUP_ROOT: join(home, 'cgroup'), HEAVY_LOCK: join(home, 'start.lock'), HEAVY_SHOW_S: '0' };
   }
   const emulator = (env, ...args) => spawnSync('bash', [join(scripts, 'emulator.sh'), ...args],
     { env: { ...process.env, SABEEL_AVD: `ci_tools_test_${process.pid}`, ...host(), ...env }, encoding: 'utf8' });

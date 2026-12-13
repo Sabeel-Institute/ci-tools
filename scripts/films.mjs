@@ -90,18 +90,10 @@ function uv(script, toolArgs) {
  * (scripts/lib/heavy.sh), unless the user asked for it (--user-override).
  */
 function alone() {
-  const r = spawnSync('bash', [join(TOOLS, 'scripts', 'lib', 'heavy.sh'), '--describe'], { encoding: 'utf8' });
-  if (r.status !== 0) throw new Error(`heavy.sh failed: ${r.stderr}`);
-  const busy = r.stdout.trim().split('\n').filter(Boolean);
-  if (!busy.length) return;
-  if (override) {
-    console.error(`--user-override: running beside ${busy.join('; ')}; this machine will swap`);
-    return;
-  }
-  console.error(`running already:\n  ${busy.join('\n  ')}`);
-  console.error('The narration model and the speech check run alone on this machine (ci-tools README, "This machine").');
-  console.error('It may be another session\'s: wait, or ask before stopping it. Only when the user has asked for both at once: --user-override.');
-  process.exit(1);
+  // heavy.sh's rule table, and its start lock, held until the model shows.
+  const r = spawnSync('bash', [join(TOOLS, 'scripts', 'lib', 'heavy.sh'), '--claim', 'narration', ...(override ? ['--user-override'] : [])],
+    { stdio: ['ignore', 'inherit', 'inherit'] });
+  if (r.status !== 0) process.exit(1);
 }
 
 const need = (name) => {

@@ -54,6 +54,7 @@ case "$1 \${2:-}" in
 esac`);
   // pid, program and command line; earlyoom's command line names qemu, its program does not
   stub('ps', `cat "${state}/ps" 2>/dev/null || true`);
+  stub('ss', 'exit 0');
   stub('gh', `echo "gh $*" >> "${state}/calls.log"
 case "$1" in
   api) cat "${state}/artifact" 2>/dev/null || true ;;
@@ -72,7 +73,7 @@ esac`);
   const cgroups = join(home, 'cgroup');
   mkdirSync(cgroups);
   const env = {
-    HOME: home, PATH: process.env.PATH, INOTIFY_FILE: inotify, MEMINFO: meminfo, TOAST_SETTLE_S: '0', CGROUP_ROOT: cgroups, SABEEL_IPHONE: 'p',
+    HOME: home, PATH: process.env.PATH, INOTIFY_FILE: inotify, MEMINFO: meminfo, TOAST_SETTLE_S: '0', CGROUP_ROOT: cgroups, SABEEL_IPHONE: 'p', HEAVY_LOCK: join(home, 'start.lock'), HEAVY_SHOW_S: '0',
   };
   return {
     home,

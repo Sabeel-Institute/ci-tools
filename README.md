@@ -107,6 +107,7 @@ the pre-merge SDK check names it with the `npm install` that takes it.
 | `test-emulator` | The functions workspace's emulator suites: `test:emulator:rules` without the Functions emulator, then `test:emulator:functions` with it |
 | `free-emulator-ports [--stop-running]` | Stop this checkout's leftovers on the app's emulator ports, and the functions runtimes they orphaned. A suite this checkout is running on purpose (`npm run emulators` in another terminal) is named and left running, and the command fails; `--stop-running` stops it too |
 | `ports [<name>\|--suite\|--project]` | The app's ports and Metro's (`metro`, 8081, shared by every app), one of them, those an emulator run binds, or the emulators' project (`demo-sabeel-<name>`) |
+| `machine [--json]` | What runs on this machine, in every user's session, how much memory each holds, and whether an Android emulator, the iPhone or the narration may start now ("This machine" below) |
 | `listeners [<name>\|<port>…]` | What listens on the app's ports and Metro's: the process, its directory and its command. Named ports are listed free or held. Stops nothing |
 | `jdk21` | The home of a JDK 21 or later, for the emulators (`SABEEL_JDK21_HOME`, `~/opt/jdk-21`, `JAVA_HOME`, `java`) |
 | `emulator headless\|window [--user-override] [--read-only]\|list\|shot <name>\|kill [serial]` | This machine's AVD (`tb_emu`, or `SABEEL_AVD`): boot it, without KVM in software. Refuses beside any Android emulator, an iPhone simulator or the films' narration, and names what runs and where it was started ("This machine" below); `list` names them all |
@@ -381,7 +382,11 @@ Maven Central: Gradle keeps it only in its whole dependency cache.
 ## This machine
 
 The apps' sessions share one Linux workstation, and the person at its desk
-shares it with them. Its memory, not its CPU, decides what runs at once.
+shares it with them. Under load its memory and its CPU run out together:
+swapping costs CPU, and a busy CPU makes swapping slower.
+
+`npx sabeel-ci machine` (`--json` for a script) shows what runs, in every
+user's session, how much memory each holds, and what may start now.
 
 | | |
 |---|---|
@@ -410,6 +415,11 @@ What holds the most, measured here:
   What runs may be another session's: use it, or ask before stopping it.
 - **The narration runs alone.** `films tts` and `films asr` refuse beside a
   phone, Firebase emulators or each other.
+- **A build beside a phone only when needed.** A Gradle build took about
+  750 CPU-seconds in its first four minutes; beside a phone the CPU sat
+  near 90% and every task waited for it half the time. `iphone-linux app`
+  installs the Native workflow's build, and `native-build` reuses a build
+  of the same native inputs (below), so most work needs none.
 - **One app's native work at a time.** A debug build loads its JavaScript
   from Metro on this machine's port 8081, which cannot move ("Emulator
   ports" below), and one Metro serves one checkout. Several phones can load
@@ -433,10 +443,14 @@ npx sabeel-ci emulator headless --read-only
 npx sabeel-ci emulator headless --user-override --read-only
 ```
 
-The check is `scripts/lib/heavy.sh` (`bash scripts/lib/heavy.sh --describe`
-lists what runs). It matches the program run, never a pattern over whole
-command lines, which would match earlyoom's arguments, and counts a phone
-from x86Sim's systemd slice, whoever's session it runs in.
+Every refusal reads one rule table, `may_start_beside` in
+`scripts/lib/heavy.sh`; `sabeel-ci machine` reads it too. A start takes a
+lock (`/tmp/sabeel-ci-start.lock`, every user's) before it looks and keeps
+it until its phone or model shows, so two starts in the same second cannot
+both find the machine free. Detection matches the program run, never a
+pattern over whole command lines, which would match earlyoom's arguments,
+and counts a phone from x86Sim's systemd slice, whoever's session it runs
+in.
 
 ## An iPhone on Linux
 

@@ -47,7 +47,8 @@ function machine({ ps = earlyoom, phone } = {}) {
     writeFileSync(join(slice, 'cgroup.events'), `populated ${phone.populated ? 1 : 0}\nfrozen 0\n`);
     writeFileSync(join(slice, 'memory.current'), `${phone.bytes}\n`);
   } else mkdirSync(cgroups);
-  const env = { HOME: home, PATH: `${bin}:${process.env.PATH}`, ANDROID_HOME: sdk, CGROUP_ROOT: cgroups, CI_TOOLS: tools };
+  stub(join(bin, 'ss'), 'exit 0');
+  const env = { HOME: home, PATH: `${bin}:${process.env.PATH}`, ANDROID_HOME: sdk, CGROUP_ROOT: cgroups, CI_TOOLS: tools, HEAVY_LOCK: join(home, 'start.lock'), HEAVY_SHOW_S: '0' };
   const run = (program, args, cwd = home) => {
     const result = spawnSync(program, args, { encoding: 'utf8', env, cwd });
     return { ...result, text: result.stdout + result.stderr };
@@ -87,7 +88,40 @@ describe('heavy.sh', () => {
     expect(machine({ phone: { populated: true, bytes: 6 * GiB } }).heavy().stdout).toMatch(/^iphone .*user@1001\.service\/x86sim\.slice\n$/);
     expect(machine({ phone: { populated: true, bytes: 5e6 } }).heavy().stdout).toMatch(/^iphone /);
     expect(machine({ phone: { populated: false, bytes: 6 * GiB } }).heavy().stdout).toBe('');
-    expect(machine({ phone: { populated: true, bytes: 6 * GiB } }).heavy('--describe').stdout).toMatch(/^an iPhone simulator, holding 6\.0 GB/);
+    expect(machine({ phone: { populated: true, bytes: 6 * GiB } }).heavy('--describe').stdout).toMatch(/^an iPhone simulator in (user 1001|\S+)'s session$/m);
+  });
+
+  it('lets a phone start beside Firebase and a Gradle daemon, and the narration beside neither', () => {
+    const ps = [
+      '11 java java -jar /home/x/.cache/firebase/emulators/cloud-firestore-emulator-v1.19.jar --port 61300',
+      '21 java java -cp gradle-launcher.jar org.gradle.launcher.daemon.bootstrap.GradleDaemon 9.1',
+    ].join('\n') + '\n';
+    const m = machine({ ps });
+    expect(m.heavy().stdout).toBe('firebase 11\ngradle 21\n');
+    expect(m.heavy('--blockers', 'android').stdout).toBe('');
+    expect(m.heavy('--blockers', 'iphone').stdout).toBe('');
+    expect(m.heavy('--blockers', 'narration').stdout).toMatch(/^Firebase emulators: pid 11/);
+    const phones = machine({ ps: qemu(7, '-avd', 'tb_emu'), phone: { populated: true, bytes: GiB } });
+    for (const kind of ['android', 'iphone', 'narration']) expect(phones.heavy('--blockers', kind).stdout.split('\n').filter(Boolean)).toHaveLength(2);
+  });
+
+  it('keeps a second start waiting while the first holds the start lock', () => {
+    const m = machine();
+    const lock = `. ${heavy}; heavy_lock; date +%s.%N; sleep 1`;
+    const both = m.run('bash', ['-c', `(bash -c '${lock}') & sleep 0.2; bash -c '. ${heavy}; heavy_lock; date +%s.%N'; wait`]);
+    const [first, second] = both.stdout.trim().split('\n').map(Number);
+    expect(second - first).toBeGreaterThan(0.9);
+  });
+
+  it('--claim refuses what the table forbids, and takes the override', () => {
+    const m = machine({ ps: qemu(7, '-avd', 'tb_emu') });
+    const refused = m.heavy('--claim', 'narration');
+    expect(refused.status).toBe(1);
+    expect(refused.text).toContain('an Android emulator (tb_emu rw): pid 7');
+    expect(refused.text).toContain('sabeel-ci machine');
+    const allowed = m.heavy('--claim', 'narration', '--user-override');
+    expect(allowed.status).toBe(0);
+    expect(allowed.text).toContain('--user-override: starting beside an Android emulator');
   });
 
   it('describes each line for a person with --describe', () => {
@@ -227,5 +261,27 @@ describe('films tts and asr', () => {
     expect(app(m)('tts', '--wav', 'wav', '--user-override').status).toBe(0);
     expect(m.calls()).toEqual([expect.stringMatching(/--out \S+\/app\/wav --threads 8$/)]);
     expect(m.calls()[0]).not.toContain('--user-override');
+  });
+});
+
+describe('sabeel-ci machine', () => {
+  it('shows memory, what runs and holds how much, and what may start', () => {
+    const m = machine({ ps: qemu(7, '-avd', 'tb_emu'), phone: { populated: true, bytes: 6 * GiB } });
+    const proc = join(m.home, 'proc');
+    mkdirSync(join(proc, '7'), { recursive: true });
+    writeFileSync(join(proc, '7', 'status'), 'Name:\tqemu\nVmRSS:\t 3145728 kB\nVmSwap:\t 1048576 kB\n');
+    writeFileSync(join(m.home, 'meminfo'), 'MemTotal: 16000000 kB\nMemAvailable: 4194304 kB\nSwapTotal: 26214400 kB\nSwapFree: 20971520 kB\n');
+    const env = { PROC_ROOT: proc, MEMINFO: join(m.home, 'meminfo') };
+    const script = join(tools, 'scripts/machine.mjs');
+    const text = m.run('env', [...Object.entries(env).map(([k, v]) => `${k}=${v}`), process.execPath, script]).stdout;
+    expect(text).toContain('Memory: 4.0 GB available of 15.3 GB; swap 5.0 of 25.0 GB used');
+    expect(text).toContain('an Android emulator (tb_emu rw): pid 7, in a directory not readable here: 3.0 GB (+1.0 GB swapped)');
+    expect(text).toMatch(/an iPhone simulator in \S+'s session: 6\.0 GB/);
+    expect(text).toMatch(/an Android emulator +no: /);
+    const json = JSON.parse(m.run('env', [...Object.entries(env).map(([k, v]) => `${k}=${v}`), process.execPath, script, '--json']).stdout);
+    expect(json.memory.availableGb).toBe(4);
+    expect(json.running.map((job) => job.kind)).toEqual(['android', 'iphone']);
+    expect(json.mayStart.narration.ok).toBe(false);
+    expect(m.run(process.execPath, [script, '--jsn']).status).toBe(2);
   });
 });

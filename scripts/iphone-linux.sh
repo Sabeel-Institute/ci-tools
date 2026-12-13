@@ -93,12 +93,14 @@ beside() {
   local line kind rest name mine
   mine="user@$(id -u).service"
   while read -r line; do
+    [ -n "$line" ] || continue
     read -r kind rest <<<"$line"
     case $kind in
-      android | narration) heavy_describe "$line" ;;
+      # This user's phones are named below, by x86sim.
       iphone) case $rest in */"$mine"/*) ;; *) echo "$(heavy_describe "$line") in another user's session" ;; esac ;;
+      *) heavy_describe "$line" ;;
     esac
-  done < <(heavy)
+  done < <(heavy_blockers iphone)
   while read -r name; do
     [ -n "$name" ] && [ "$name" != "$phone" ] && echo "another iPhone simulator, $name"
   done < <(running_phones)
@@ -160,6 +162,7 @@ start() {
     return
   fi
   local busy
+  heavy_lock
   busy=$(beside)
   if [ -n "$busy" ]; then
     if [ "$override" = 0 ]; then
@@ -168,7 +171,9 @@ start() {
     fi
     echo "--user-override: booting the phone beside what runs; this machine will swap" >&2
   fi
-  x86sim start "$phone" || die "x86sim refused to boot $phone (above)"
+  x86sim start "$phone" 9>&- || die "x86sim refused to boot $phone (above)"
+  heavy_wait_for iphone
+  heavy_unlock
   sim wait home "${BOOT_WAIT_S:-300}" >/dev/null || die "$phone showed no home screen after ${BOOT_WAIT_S:-300} s"
   echo "phone $phone is up"
 }

@@ -49,10 +49,13 @@ options() {
   done
 }
 
-# What else runs that a phone must not boot beside, unless overridden.
+# Take the start lock and refuse beside what the rule table (lib/heavy.sh)
+# keeps an emulator from; with the override, a second copy of this AVD still
+# needs every copy read-only.
 refuse_if_busy() {
   local busy line kind avd mode same=0 writable=0
-  busy=$(heavy | awk '$1 != "firebase"')
+  if [ "$OVERRIDE" = 1 ]; then heavy_claim android --user-override; else heavy_claim android; fi
+  busy=$(heavy_blockers android)
   [ -z "$busy" ] && return 0
   while read -r line; do
     read -r kind _ avd mode <<<"$line"
@@ -61,20 +64,12 @@ refuse_if_busy() {
       [ "$mode" = rw ] && writable=1
     fi
   done <<<"$busy"
-  if [ "$OVERRIDE" = 0 ]; then
-    echo "Running already:" >&2
-    while read -r line; do echo "  $(heavy_describe "$line")" >&2; done <<<"$busy"
-    echo "One phone at a time on this machine (ci-tools README, \"This machine\"). It may be another session's: use it, or ask before stopping it." >&2
-    echo "Only when the user has asked for more than one at once: --user-override." >&2
-    exit 1
-  fi
   if [ "$same" = 1 ] && { [ "$writable" = 1 ] || [ ${#READ_ONLY[@]} = 0 ]; }; then
     echo "$AVD is running already, and a second copy of it boots only when every copy is --read-only." >&2
     echo "Stop it and boot both with --read-only (what is installed or signed in on a read-only copy is gone when it stops)," >&2
     echo "or set SABEEL_AVD to another AVD." >&2
     exit 1
   fi
-  echo "--user-override: booting beside what runs; this machine swaps, and every phone on it slows." >&2
 }
 
 # The serial given, or the one emulator adb has; refuses to guess between two.
@@ -127,12 +122,14 @@ case "${1:-}" in
     shift
     options "$@"
     boot
+    heavy_handoff android
     exec emulator -avd "$AVD" -no-window -no-boot-anim -gpu swiftshader_indirect -no-snapshot ${READ_ONLY[@]+"${READ_ONLY[@]}"} ${ACCEL[@]+"${ACCEL[@]}"}
     ;;
   window)
     shift
     options "$@"
     boot
+    heavy_handoff android
     exec emulator -avd "$AVD" -gpu host -no-snapshot ${READ_ONLY[@]+"${READ_ONLY[@]}"} ${ACCEL[@]+"${ACCEL[@]}"}
     ;;
   list)
