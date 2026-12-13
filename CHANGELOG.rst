@@ -4,6 +4,11 @@ Changelog
 Unreleased
 ----------
 
+- ``emulator kill`` and ``shot`` act on the one emulator running, and
+  refuse to guess between two, naming their serials: ``kill`` stopped
+  ``emulator-5554`` unless told otherwise, which with two running may be
+  another session's, and ``shot`` failed with two attached.
+
 - Every app renders its films' narration with ``films tts`` and ``films
   asr``, not a copy of the scripts: a films module that exports only
   ``films`` is enough for them (``checkLines``), and ``ci-tools.json``'s

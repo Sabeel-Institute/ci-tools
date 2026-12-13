@@ -251,7 +251,7 @@ echo "emulator $*"`);
     expect(emulator({ ANDROID_HOME: scratch('ci-tools-nosdk-') }, 'headless').stderr).toMatch(/No Android emulator at .*: set ANDROID_HOME/);
     const wrong = emulator({}, 'boot');
     expect(wrong.status).toBe(2);
-    expect(wrong.stderr).toContain('usage: sabeel-ci emulator headless|window [--user-override] [--read-only] | list | shot <name> | kill [serial]');
+    expect(wrong.stderr).toContain('usage: sabeel-ci emulator headless|window [--user-override] [--read-only] | list | shot <name> [serial] | kill [serial]');
     expect(emulator({}, 'shot', '../escape').status).toBe(2);
   });
 });

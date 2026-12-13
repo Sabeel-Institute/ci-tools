@@ -6,8 +6,11 @@
 #   sabeel-ci emulator headless [--user-override] [--read-only]   no window (automation; software GPU)
 #   sabeel-ci emulator window [--user-override] [--read-only]     a window, to use it at the computer
 #   sabeel-ci emulator list            # what runs (AVDs, an iPhone, emulators, narration), where started; adb's devices
-#   sabeel-ci emulator shot <name>     # a screenshot to shots/<name>.png
-#   sabeel-ci emulator kill [serial]   # emulator-5554 unless named
+#   sabeel-ci emulator shot <name> [serial]   # a screenshot to shots/<name>.png
+#   sabeel-ci emulator kill [serial]          # the one running unless named
+#
+# With more than one emulator running, `shot` and `kill` need the serial
+# (`list` names them): the other may be another session's.
 #
 # One phone at a time on this machine (README, "This machine"): `headless`
 # and `window` refuse while any Android emulator, an iPhone simulator or the
@@ -26,7 +29,7 @@ export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/c
 AVD="${SABEEL_AVD:-tb_emu}"
 
 usage() {
-  echo "usage: sabeel-ci emulator headless|window [--user-override] [--read-only] | list | shot <name> | kill [serial]" >&2
+  echo "usage: sabeel-ci emulator headless|window [--user-override] [--read-only] | list | shot <name> [serial] | kill [serial]" >&2
   exit 2
 }
 
@@ -72,6 +75,18 @@ refuse_if_busy() {
     exit 1
   fi
   echo "--user-override: booting beside what runs; this machine swaps, and every phone on it slows." >&2
+}
+
+# The serial given, or the one emulator adb has; refuses to guess between two.
+one_serial() {
+  local serials
+  if [ -n "$1" ]; then echo "$1"; return; fi
+  serials=$(adb devices | awk '$1 ~ /^emulator-/ && $2 == "device" { print $1 }')
+  case $(printf '%s' "$serials" | grep -c .) in
+    0) echo "No emulator is attached (sabeel-ci emulator list)." >&2; exit 1 ;;
+    1) echo "$serials" ;;
+    *) echo "More than one emulator runs; name its serial, as \`list\` shows them: $(echo "$serials" | tr '\n' ' ')" >&2; exit 1 ;;
+  esac
 }
 
 # The CPU acceleration flags for this host, decided per boot.
@@ -129,13 +144,15 @@ case "${1:-}" in
   shot)
     name="${2:-shot}"
     case "$name" in */* | .*) usage ;; esac
+    serial=$(one_serial "${3:-}")
     mkdir -p shots
-    adb exec-out screencap -p >"shots/$name.png.part"
+    adb -s "$serial" exec-out screencap -p >"shots/$name.png.part"
     mv "shots/$name.png.part" "shots/$name.png"
     echo "wrote shots/$name.png"
     ;;
   kill)
-    adb -s "${2:-emulator-5554}" emu kill
+    serial=$(one_serial "${2:-}")
+    adb -s "$serial" emu kill
     ;;
   *) usage ;;
 esac

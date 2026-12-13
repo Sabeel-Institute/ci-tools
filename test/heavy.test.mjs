@@ -37,6 +37,8 @@ function machine({ ps = earlyoom, phone } = {}) {
   writeFileSync(join(home, 'ps'), ps);
   stub(join(bin, 'ps'), `cat "${home}/ps"`);
   stub(join(bin, 'uv'), `echo "uv $*" >> "${calls}"`);
+  writeFileSync(join(home, 'adb-devices'), 'List of devices attached\n');
+  stub(join(bin, 'adb'), `[ "$1" = devices ] && { cat "${home}/adb-devices"; exit 0; }\necho "adb $*" >> "${calls}"`);
   stub(join(sdk, 'emulator', 'emulator'), `[ "$1" = -accel-check ] && { echo "accel: 0"; exit 0; }\necho "emulator $*" >> "${calls}"`);
   const cgroups = join(home, 'cgroup');
   if (phone !== undefined) {
@@ -138,6 +140,34 @@ describe('emulator headless and window', () => {
 
   it('reject an unknown flag', () => {
     expect(machine().emulator('headless', '--force').status).toBe(2);
+  });
+});
+
+describe('emulator kill and shot', () => {
+  const attached = (m, ...serials) => writeFileSync(join(m.home, 'adb-devices'), `List of devices attached\n${serials.map((s) => `${s}\tdevice\n`).join('')}`);
+
+  it('act on the one emulator running', () => {
+    const m = machine();
+    attached(m, 'emulator-5556');
+    expect(m.emulator('kill').status).toBe(0);
+    expect(m.calls()).toEqual(['adb -s emulator-5556 emu kill']);
+  });
+
+  it('refuse to guess between two, and name their serials', () => {
+    const m = machine();
+    attached(m, 'emulator-5554', 'emulator-5556');
+    for (const args of [['kill'], ['shot', 'home']]) {
+      const result = m.emulator(...args);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('emulator-5554 emulator-5556');
+    }
+    expect(m.calls()).toEqual([]);
+    expect(m.emulator('kill', 'emulator-5556').status).toBe(0);
+    expect(m.calls()).toEqual(['adb -s emulator-5556 emu kill']);
+  });
+
+  it('say when none is attached', () => {
+    expect(machine().emulator('kill').stderr).toContain('No emulator is attached');
   });
 });
 
