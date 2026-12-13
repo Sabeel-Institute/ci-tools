@@ -75,6 +75,11 @@ fine.
   flows that failed or never ran; one that passes then is reported flaky,
   never hidden. A broken screen fails twice. Do not add retries inside a
   flow to the same end.
+- **One phone at a time on the shared machine.** `emulator`, `iphone-linux
+  start` and `films tts|asr` refuse beside what `scripts/lib/heavy.sh`
+  finds, unless `--user-override`, which an agent passes only when the user
+  asked for that in the conversation. A new command that boots a phone or
+  loads a large model goes through the same check. README, "This machine".
 - **Nothing heavy runs beside a newly booted iOS simulator.** It keeps a
   3-core CI Mac busy for about eleven minutes (load past 500, measured);
   the iOS job boots it first (`ios-boot`) and `native-e2e` waits for the
@@ -103,12 +108,13 @@ fine.
   takes its run's id from the dispatch's own answer
   (`return_run_details`). Jobs that call it need `checks: read`.
 - **`scripts/lib/` is shared code, not commands.** `sabeel-ci` runs only
-  `scripts/*.{mjs,sh}`; `load-build-env.sh` and `ios-simulator.sh` are
-  sourced, `release-access.mjs`, `sentry.mjs`, `emulator-flag.mjs`,
-  `ci-sdk.mjs`, `runs.mjs` and `maestro-report.mjs` are imported, and
-  `render-manual.py` is run by `render-manual.sh`, and `lib/films/tts.py` and
-  `asr_check.py` by `films`, all with `uv run --script` (their dependencies
-  are pinned inline, PEP 723). Nothing before `npm ci` runs them.
+  `scripts/*.{mjs,sh}`; `load-build-env.sh`, `ios-simulator.sh` and
+  `heavy.sh` are sourced (`films` runs `heavy.sh`), `release-access.mjs`,
+  `sentry.mjs`, `emulator-flag.mjs`, `ci-sdk.mjs`, `runs.mjs` and
+  `maestro-report.mjs` are imported, and `render-manual.py` is run by
+  `render-manual.sh`, and `lib/films/tts.py` and `asr_check.py` by
+  `films`, all with `uv run --script` (their dependencies are pinned
+  inline, PEP 723). Nothing before `npm ci` runs them.
 
 ## Tests
 

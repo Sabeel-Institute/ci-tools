@@ -108,12 +108,12 @@ the pre-merge SDK check names it with the `npm install` that takes it.
 | `free-emulator-ports` | Stop this checkout's leftovers on the app's emulator ports, and the functions runtimes they orphaned |
 | `ports [<name>\|--suite\|--project]` | The app's ports, one of them, those an emulator run binds, or the emulators' project (`demo-sabeel-<name>`) |
 | `jdk21` | The home of a JDK 21 or later, for the emulators (`SABEEL_JDK21_HOME`, `~/opt/jdk-21`, `JAVA_HOME`, `java`) |
-| `emulator headless\|window\|list\|shot <name>\|kill [serial]` | This machine's AVD (`tb_emu`, or `SABEEL_AVD`): boot it, without KVM in software; refuses to boot it twice and names who runs it |
+| `emulator headless\|window [--user-override] [--read-only]\|list\|shot <name>\|kill [serial]` | This machine's AVD (`tb_emu`, or `SABEEL_AVD`): boot it, without KVM in software. Refuses beside any Android emulator, an iPhone simulator or the films' narration, and names what runs and where it was started ("This machine" below); `list` names them all |
 | `check-release <aab>` | Five cold starts of a release bundle on an emulator |
 | `native-e2e [--ios] [--build <dir>] [--seed <script>] [--clean-status-bar] [flow]` | The Maestro flows in `maestro/` against the debug build in `<dir>` (from `native-build`), or one it builds, and the app's emulators, seeded by `scripts/seed-emulators.mjs` or `<script>` run with `SEED_STRICT=1` (a seed that skips a step it could not do must fail when that is set), on the one booted Android device or an iPhone simulator (`IOS_SIMULATOR` names the model, such as `iPhone 17 Pro Max`); `--clean-status-bar` shows 9:41 with full signal and battery, for store screenshots, and puts the status bar back after; screenshots, Maestro's report and the logs in `shots/native/`, `resources.log` among them: memory, swap, disk, load and the largest processes every 20 s, also printed to the job's log in CI, where a runner shut down for running out of memory cannot lose it. A flow that fails runs once more on its own, with the flows a run that ended early never reached; one that passes then is named flaky (`shots/native/flaky.txt`, and a warning on the GitHub job), and the run passes. The second try's report and screens are in `report-retry.xml` and `retry/`. A `--build` inside `shots/native/`, which each run clears, is refused. Copies the flows' shared steps from ci-tools' `maestro/` into `maestro/ci-tools/` (ignored by Git) for each run |
 | `install-maestro` | Maestro at a checksum-pinned version; prints its bin directory |
 | `ios-boot` | Start booting the iPhone simulator `native-build` and `native-e2e` use, and return at once: the Native workflow's first iOS step, so the eleven minutes a new simulator keeps a CI Mac busy pass under the setup |
-| `iphone-linux doctor\|start\|app\|tap\|dismiss-toasts\|open` | The debug app on an iPhone simulator on Linux (agent-sim) ("An iPhone on Linux" below) |
+| `iphone-linux doctor\|start\|app\|tap\|dismiss-toasts\|open` | The debug app on an iPhone simulator on Linux (agent-sim) ("An iPhone on Linux" below); never beside an Android emulator ("This machine" below) |
 | `native-build android\|ios <dir>` | The debug app the flows install: `<dir>/app-debug.apk` for the Android emulator, or `<dir>/<App>.app` for the iOS simulator (macOS) |
 
 ### Push
@@ -377,6 +377,65 @@ fetched them succeeded, so a kept set is whole. iOS's release build reads it
 and never writes it. Android builds still fetch React Native's library from
 Maven Central: Gradle keeps it only in its whole dependency cache.
 
+## This machine
+
+The apps' sessions share one Linux workstation, and the person at its desk
+shares it with them. Its memory, not its CPU, decides what runs at once.
+
+| | |
+|---|---|
+| Memory | 15 GiB of RAM and about 25 GB of swap. zswap compresses pages in RAM (zstd, up to a quarter of it) before any reach the disk; `vm.swappiness=150`, `vm.page-cluster=0` |
+| The desktop | Each logged-in user's session keeps 1 GB from reclaim (`MemoryLow`), so the desktop stays usable while builds and phones swap |
+| earlyoom | `-m 3 -s 100`: below 3% available memory (about 470 MB) it stops one process, preferring `qemu-system-x86` (an Android emulator), `java` (Gradle, the Firestore emulator), `node` (Metro, the Firebase CLI), `clang++`, `cc1plus`, `ld`, `gradle` |
+| Gradle | `~/.gradle/gradle.properties` stops an idle daemon after 15 minutes (`org.gradle.daemon.idletimeout`); one holds about 3.7 GB after a build. `./gradlew --stop` frees it at once, every checkout's |
+
+What holds the most, measured here:
+
+| Process | Memory |
+|---|---|
+| The films' narration model (`films tts`) | about 11 GB at its peak |
+| An iPhone simulator | 6.5 GB at rest, 8.1 GB at most |
+| An Android emulator | about 5 GB |
+| The films' speech check (`films asr`) | about 4 GB at its peak |
+| A Gradle daemon after a build | about 3.7 GB |
+
+**The rules**, which the commands hold:
+
+- **One phone at a time**: one Android emulator or one iPhone simulator,
+  across every app's sessions. `emulator headless` and `window` refuse
+  beside any Android emulator, an iPhone simulator or the narration;
+  `iphone-linux start` refuses beside an Android emulator or the narration.
+  What runs may be another session's: use it, or ask before stopping it.
+- **The narration runs alone.** `films tts` and `films asr` refuse beside a
+  phone, Firebase emulators or each other.
+- **One app's native work at a time.** A debug build loads its JavaScript
+  from Metro on this machine's port 8081, which cannot move ("Emulator
+  ports" below), and one Metro serves one checkout. Several phones can load
+  from it, all running the same app. Web work across apps runs at once.
+- **A killed process is earlyoom's first.** A suite that dies with SIGKILL
+  or `Killed`, or turns slow step by step, is short of memory before it is
+  broken: `journalctl -u earlyoom --since -1h`, then `free -h` and `ps -eo
+  pid,rss,comm --sort=-rss | head`. The process that took the memory may be
+  a sibling repository's.
+
+`--user-override` lets each command run beside the others. Pass it only
+when the user has asked, in the conversation, for those things to run
+together: the machine then swaps and every phone on it slows. It held an
+iPhone, two Android emulators, Gradle builds and Chrome together for twelve
+minutes without a kill. A second copy of the same AVD boots only when every
+copy is `--read-only` (the emulator refuses otherwise), and a read-only copy
+forgets what was installed or signed in on it when it stops:
+
+```sh
+npx sabeel-ci emulator headless --read-only
+npx sabeel-ci emulator headless --user-override --read-only
+```
+
+The check is `scripts/lib/heavy.sh` (`bash scripts/lib/heavy.sh --describe`
+lists what runs). It matches the program run, never a pattern over whole
+command lines, which would match earlyoom's arguments, and counts a phone
+from x86Sim's systemd slice, whoever's session it runs in.
+
 ## An iPhone on Linux
 
 The debug app Native builds runs on an iPhone simulator on a Linux machine,
@@ -388,8 +447,8 @@ Native runs on main stay the release gate.
 
 | Command | What it does |
 |---|---|
-| `iphone-linux doctor` | The inotify limit, no Android emulator running, memory, and agent-sim's own checks; exits 1 on a blocker |
-| `iphone-linux start` | Boots the phone unless it runs: `agent-sim up` on a running phone reboots it (45 s) and drops the app |
+| `iphone-linux doctor [--user-override]` | The inotify limit, no Android emulator or films' narration running (a warning instead with `--user-override`), memory, and agent-sim's own checks; exits 1 on a blocker |
+| `iphone-linux start [--user-override]` | Boots the phone unless it runs, never beside an Android emulator or the films' narration without `--user-override`: `agent-sim up` on a running phone reboots it (45 s) and drops the app |
 | `iphone-linux app [--sha <commit>] [--dir <dir>]` | Downloads `native-ios-app-<commit>` (HEAD unless given) and installs it on the running phone |
 | `iphone-linux tap <text> [--then <text>]` | Taps the first element matching the text; refuses a disabled one; with `--then`, waits for what the tap should show and taps once more if it does not |
 | `iphone-linux dismiss-toasts` | Closes React Native's LogBox toasts, which cover the tab bar and the bottom buttons |
@@ -420,8 +479,8 @@ x86Sim's setuid launcher ask for sudo). Then:
 15 GB, with the app's emulators, Metro, a web dev server and a Chrome tab
 open running: the phone's unit 6.5 GB at rest and 8.1 GB at
 most, available memory 5.1 GB at its lowest (6.4 GB on average), load 2.1 on
-average and 8.1 during a boot or restore. The Android emulator (about 5 GB)
-does not fit beside it; `doctor` refuses while one runs.
+average and 8.1 during a boot or restore. It never boots beside an Android
+emulator ("This machine" below).
 
 **Running the app.**
 
@@ -593,10 +652,12 @@ step has nothing to say or do. The commands run in order:
    (CustomVoice, the built-in `aiden` voice, a warm conversational
    instruction) on this machine's CPU, about six seconds per second of
    speech. A line whose WAV was rendered from the same words is skipped, so
-   a run resumes. The model peaks near 12 GB: nothing else heavy beside it.
+   a run resumes. The model peaks near 11 GB, so it runs alone ("This
+   machine" below).
 2. `sabeel-ci films asr --wav <dir>`: faster-whisper transcribes each WAV
    and flags a line whose words drift from the script (above 0.15 word error
-   rate); delete its WAV and render again.
+   rate); delete its WAV and render again. It peaks near 4 GB and runs
+   alone too.
 3. `sabeel-ci films record --wav <dir> --out <dir>`: each film in a fresh
    world, on a 390×844 phone filmed at twice its pixels and a 1440×900
    computer. A touch is drawn as a ripple and the computer's pointer as a

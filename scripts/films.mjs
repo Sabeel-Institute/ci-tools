@@ -3,8 +3,8 @@
  * sabeel-ci films <lines|tts|asr|record|publish> — the app's help films.
  *
  *   sabeel-ci films lines                         every line of narration, as JSON
- *   sabeel-ci films tts --wav <dir> [--threads N] render the narration (one WAV a line)
- *   sabeel-ci films asr --wav <dir> [--only id,id] transcribe it and compare with the script
+ *   sabeel-ci films tts --wav <dir> [--threads N] [--user-override]   render the narration (one WAV a line)
+ *   sabeel-ci films asr --wav <dir> [--only id,id] [--user-override]  transcribe it and compare with the script
  *   sabeel-ci films record --wav <dir> --out <dir> [--only film,film] [--variant phone|computer]
  *   sabeel-ci films publish --from <dir>          every film, both cuts and captions, to the help site
  *
@@ -12,11 +12,14 @@
  * the module (lib/films/record.mjs, `checkFilms`) holds the catalogue, the
  * scripts, the stack and world to film in, and the off-camera sign-in.
  *
- * HEAVY: the narration model peaks near 12 GB and the speech check near 3 GB,
- * so neither runs beside an emulator stack or an Android emulator on a 15 GB
- * machine. Rendering takes about six seconds of CPU per second of speech, and
- * a line whose WAV was rendered from the same words is skipped, so a run
- * resumes. Recording runs in real time, twice per film.
+ * HEAVY: the narration model peaks near 11 GB and the speech check near 4 GB
+ * (measured, 2026-12-12), so each runs alone: `tts` and `asr` refuse while
+ * an Android emulator, an iPhone simulator, Firebase emulators or the other
+ * of the two runs (README, "This machine"). --user-override runs beside them,
+ * only when the user has asked for that in so many words. Rendering takes
+ * about six seconds of CPU per second of speech, and a line whose WAV was
+ * rendered from the same words is skipped, so a run resumes. Recording runs
+ * in real time, twice per film.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -27,9 +30,11 @@ import { config } from '../lib/config.mjs';
 import { checkFilms, linesOf, recordFilms } from '../lib/films/record.mjs';
 
 const TOOLS = process.env.CI_TOOLS ?? resolve(import.meta.dirname, '..');
-const [task, ...rest] = process.argv.slice(2);
+const [task, ...given] = process.argv.slice(2);
+const override = given.includes('--user-override');
+const rest = given.filter((a) => a !== '--user-override');
 const args = Object.fromEntries(rest.reduce((acc, a, i, all) => (a.startsWith('--') ? [...acc, [a.slice(2), all[i + 1]]] : acc), []));
-const usage = 'usage: sabeel-ci films lines | tts --wav <dir> | asr --wav <dir> | record --wav <dir> --out <dir> [--only a,b] [--variant v] | publish --from <dir>';
+const usage = 'usage: sabeel-ci films lines | tts --wav <dir> [--user-override] | asr --wav <dir> [--user-override] | record --wav <dir> --out <dir> [--only a,b] [--variant v] | publish --from <dir>';
 
 const settings = config('.');
 if (!settings.films) {
@@ -62,6 +67,25 @@ function uv(script, toolArgs) {
   return r.status ?? 1;
 }
 
+/**
+ * Narration runs alone on this machine: refuse while anything heavy runs
+ * (scripts/lib/heavy.sh), unless the user asked for it (--user-override).
+ */
+function alone() {
+  const r = spawnSync('bash', [join(TOOLS, 'scripts', 'lib', 'heavy.sh'), '--describe'], { encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`heavy.sh failed: ${r.stderr}`);
+  const busy = r.stdout.trim().split('\n').filter(Boolean);
+  if (!busy.length) return;
+  if (override) {
+    console.error(`--user-override: running beside ${busy.join('; ')}; this machine will swap`);
+    return;
+  }
+  console.error(`running already:\n  ${busy.join('\n  ')}`);
+  console.error('The narration model and the speech check run alone on this machine (ci-tools README, "This machine").');
+  console.error('It may be another session\'s: wait, or ask before stopping it. Only when the user has asked for both at once: --user-override.');
+  process.exit(1);
+}
+
 const need = (name) => {
   if (!args[name]) {
     console.error(usage);
@@ -78,8 +102,10 @@ if (task === 'lines') {
     console.error('--threads must be a whole number of at least 1');
     process.exit(2);
   }
+  alone();
   process.exit(uv('tts.py', ['--model', '1.7B', '--speaker', 'aiden', '--lines', linesFile(), '--out', need('wav'), '--threads', threads]));
 } else if (task === 'asr') {
+  alone();
   process.exit(uv('asr_check.py', ['--lines', linesFile(), '--wav', need('wav'), ...(args.only ? ['--only', args.only] : [])]));
 } else if (task === 'record') {
   const only = new Set((args.only ?? '').split(',').filter(Boolean));

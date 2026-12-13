@@ -2,8 +2,8 @@
 set -euo pipefail
 # The app's iPhone debug build on an iPhone simulator on Linux (agent-sim):
 #
-#   sabeel-ci iphone-linux doctor
-#   sabeel-ci iphone-linux start
+#   sabeel-ci iphone-linux doctor [--user-override]
+#   sabeel-ci iphone-linux start [--user-override]
 #   sabeel-ci iphone-linux app [--sha <commit>] [--dir <dir>]
 #   sabeel-ci iphone-linux tap <text> [--then <text>]
 #   sabeel-ci iphone-linux dismiss-toasts
@@ -17,10 +17,15 @@ set -euo pipefail
 #   doctor           what must hold before the phone runs: the inotify limit
 #                    (at 128 the Firebase emulators, a web server and Metro
 #                    die with EMFILE, the phone alone holds about forty), no
-#                    Android emulator beside it (15 GB holds one), agent-sim's
-#                    own checks. Memory is a warning: the phone peaks near 8 GB.
-#   start            boots the phone unless it runs. `agent-sim up` on a
-#                    running phone reboots it (45 s) and drops the app.
+#                    Android emulator or films' narration beside it (README,
+#                    "This machine"), agent-sim's own checks. Memory is a
+#                    warning: the phone peaks near 8 GB.
+#   start            boots the phone unless it runs, and refuses to boot it
+#                    beside an Android emulator or the films' narration.
+#                    `agent-sim up` on a running phone reboots it (45 s) and
+#                    drops the app. --user-override, for doctor and start,
+#                    boots beside them, only when the user has asked for that
+#                    in so many words.
 #   app              downloads Native's `native-ios-app-<commit>` artifact and
 #                    installs it. The commit is HEAD unless given; an artifact
 #                    lives 7 days and exists for a main push or a pull request
@@ -39,7 +44,7 @@ set -euo pipefail
 #                    is dropped without a word.
 #
 # AGENT_SIM_DEVICE names the phone (default p). Test hooks: INOTIFY_FILE,
-# MEMINFO, STOP_AT_MEMORY_GB, TOAST_SETTLE_S.
+# MEMINFO, STOP_AT_MEMORY_GB, TOAST_SETTLE_S, CGROUP_ROOT.
 
 export PATH="$HOME/.local/bin:$PATH"
 cmd=${1:-}
@@ -53,14 +58,30 @@ die() { echo "iphone-linux: $*" >&2; exit 1; }
 need_agent_sim() {
   command -v agent-sim >/dev/null 2>&1 || die "agent-sim is not on PATH (setup: README.md, \"An iPhone on Linux\")"
 }
+# shellcheck source-path=SCRIPTDIR source=lib/heavy.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/heavy.sh"
 phone=${AGENT_SIM_DEVICE:-p}
+
+override=0
+options() {
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --user-override) override=1 ;;
+      *) die "$cmd: unknown argument $1" ;;
+    esac
+    shift
+  done
+}
+
+# What the phone must not run beside: an Android emulator, the films' narration.
+beside() { heavy | awk '$1 == "android" || $1 == "narration"'; }
 phone_running() {
   agent-sim status 2>/dev/null | awk -F'\t' -v p="$phone" '$1 == p && $2 == "running" { found = 1 } END { exit !found }'
 }
 
 doctor() {
   need_agent_sim
-  local failed=0 limit want=1024 avail
+  local failed=0 limit want=1024 avail busy line
   limit=$(cat "${INOTIFY_FILE:-/proc/sys/fs/inotify/max_user_instances}")
   if [ "$limit" -lt "$want" ]; then
     echo "fail: fs.inotify.max_user_instances is $limit, the phone needs $want or more; as root:" >&2
@@ -69,12 +90,18 @@ doctor() {
   else
     echo "ok    inotify instances: $limit"
   fi
-  # The program run, never a pattern over command lines: `earlyoom` names qemu in its arguments.
-  if ps -eo comm= | awk '/^qemu-system/ { found = 1 } END { exit !found }'; then
-    echo "fail: an Android emulator is running; it and the phone need more than 15 GB together" >&2
-    failed=1
+  busy=$(beside)
+  if [ -z "$busy" ]; then
+    echo "ok    no Android emulator or narration running"
   else
-    echo "ok    no Android emulator running"
+    while read -r line; do
+      if [ "$override" = 1 ]; then
+        echo "warn: --user-override: $(heavy_describe "$line") runs beside the phone; this machine will swap" >&2
+      else
+        echo "fail: $(heavy_describe "$line") is running; the phone never runs beside it unless the user asks (--user-override)" >&2
+        failed=1
+      fi
+    done <<<"$busy"
   fi
   avail=$(awk '/^MemAvailable/ { printf "%.1f", $2 / 1048576 }' "${MEMINFO:-/proc/meminfo}")
   if phone_running; then
@@ -92,9 +119,18 @@ start() {
   need_agent_sim
   if phone_running; then
     echo "phone $phone is already running"
-  else
-    agent-sim up
+    return
   fi
+  local busy line
+  busy=$(beside)
+  if [ -n "$busy" ]; then
+    if [ "$override" = 0 ]; then
+      while read -r line; do echo "iphone-linux: $(heavy_describe "$line") is running" >&2; done <<<"$busy"
+      die "the phone never boots beside it (ci-tools README, \"This machine\"); it may be another session's: ask before stopping it. Only when the user has asked for both at once: --user-override"
+    fi
+    echo "--user-override: booting the phone beside what runs; this machine will swap" >&2
+  fi
+  agent-sim up
 }
 
 app() {
@@ -174,8 +210,8 @@ open_url() {
 }
 
 case $cmd in
-  doctor) doctor ;;
-  start) start ;;
+  doctor) options "$@"; doctor ;;
+  start) options "$@"; start ;;
   app) app "$@" ;;
   tap) tap "$@" ;;
   dismiss-toasts) dismiss_toasts ;;

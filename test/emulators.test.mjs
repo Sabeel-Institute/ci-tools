@@ -216,8 +216,16 @@ describe('sabeel-ci emulator', () => {
 echo "emulator $*"`);
     return home;
   }
+  /** `ps` answers from $FAKE_PS (pid, program, command line), and the cgroups hold no phone: this host's own emulators stay out of it. */
+  function host(ps = '3 earlyoom /usr/bin/earlyoom --prefer ^(qemu-system-x86|java)$\n') {
+    const home = scratch('ci-tools-host-');
+    tool(join(home, 'bin'), 'ps', 'cat "$FAKE_PS"');
+    writeFileSync(join(home, 'ps'), ps);
+    mkdirSync(join(home, 'cgroup'));
+    return { PATH: `${join(home, 'bin')}:${process.env.PATH}`, FAKE_PS: join(home, 'ps'), CGROUP_ROOT: join(home, 'cgroup') };
+  }
   const emulator = (env, ...args) => spawnSync('bash', [join(scripts, 'emulator.sh'), ...args],
-    { env: { ...process.env, SABEEL_AVD: `ci_tools_test_${process.pid}`, ...env }, encoding: 'utf8' });
+    { env: { ...process.env, SABEEL_AVD: `ci_tools_test_${process.pid}`, ...host(), ...env }, encoding: 'utf8' });
 
   it('boots the AVD headless, in software only on a host without KVM', () => {
     const fast = emulator({ ANDROID_HOME: sdk('accel:\n0\nKVM (version 12) is installed and usable.') }, 'headless');
@@ -227,22 +235,23 @@ echo "emulator $*"`);
     expect(slow.stderr).toContain('Falling back to software CPU (-accel off)');
   });
 
-  it('refuses to boot an AVD already running, and names who runs it', () => {
+  it('refuses to boot beside an AVD already running, and names where it was started', () => {
     const avd = `ci_tools_test_${process.pid}`;
     const pid = Number(execFileSync('bash', ['-c', `cd "$1" && { exec -a qemu-system-x86_64 "$2" -e 'setTimeout(() => {}, 60000)' -- -avd ${avd} >/dev/null 2>&1 & } && echo $!`,
       '_', scratch('ci-tools-session-'), process.execPath], { encoding: 'utf8' }));
     started.push(pid);
-    const result = emulator({ ANDROID_HOME: sdk('accel:\n0') }, 'headless');
+    const result = emulator({ ANDROID_HOME: sdk('accel:\n0'), ...host(`${pid} qemu-system-x86 qemu-system-x86_64 -avd ${avd}\n`) }, 'headless');
     expect(result.status).toBe(1);
     expect(result.stdout).toBe('');
-    expect(result.stderr).toMatch(new RegExp(`${avd} is already running: pid ${pid}, started .* in /.*ci-tools-session-`));
+    expect(result.stderr).toMatch(new RegExp(`an Android emulator \\(${avd} rw\\): pid ${pid}, in /.*ci-tools-session-`));
+    expect(result.stderr).toContain('--user-override');
   });
 
   it('says what is missing rather than starting nothing', () => {
     expect(emulator({ ANDROID_HOME: scratch('ci-tools-nosdk-') }, 'headless').stderr).toMatch(/No Android emulator at .*: set ANDROID_HOME/);
     const wrong = emulator({}, 'boot');
     expect(wrong.status).toBe(2);
-    expect(wrong.stderr).toContain('usage: sabeel-ci emulator headless|window|list|shot <name>|kill [serial]');
+    expect(wrong.stderr).toContain('usage: sabeel-ci emulator headless|window [--user-override] [--read-only] | list | shot <name> | kill [serial]');
     expect(emulator({}, 'shot', '../escape').status).toBe(2);
   });
 });

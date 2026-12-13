@@ -44,8 +44,8 @@ case "$1" in
   wait) f=$(queue wait); exit "$(cat "$f" 2>/dev/null || echo 0)" ;;
   *) echo "$1 ok" ;;
 esac`);
-  // `-eo comm=` lists program names; any other ask lists whole command lines, where earlyoom names qemu
-  stub('ps', `case "$*" in *comm=*) cat "${state}/ps" 2>/dev/null || true ;; *) echo "earlyoom -m 5 --avoid qemu-system-x86_64 -p" ;; esac`);
+  // pid, program and command line; earlyoom's command line names qemu, its program does not
+  stub('ps', `cat "${state}/ps" 2>/dev/null || true`);
   stub('gh', `echo "gh $*" >> "${state}/calls.log"
 case "$1" in
   api) cat "${state}/artifact" 2>/dev/null || true ;;
@@ -55,9 +55,14 @@ esac`);
   writeFileSync(meminfo, 'MemAvailable:    10485760 kB\n');
   const inotify = join(home, 'inotify');
   writeFileSync(inotify, '1024\n');
-  const defaults = { status: 'p\trunning\tiPhone18,1\n', ps: 'bash\nnode\n' };
+  const defaults = {
+    status: 'p\trunning\tiPhone18,1\n',
+    ps: '1 bash bash\n2 node node\n3 earlyoom /usr/bin/earlyoom -m 3 --prefer ^(qemu-system-x86|java)$\n',
+  };
   for (const [name, content] of Object.entries({ ...defaults, ...files })) writeFileSync(join(state, name), content);
-  const env = { HOME: home, PATH: process.env.PATH, INOTIFY_FILE: inotify, MEMINFO: meminfo, TOAST_SETTLE_S: '0' };
+  const cgroups = join(home, 'cgroup');
+  mkdirSync(cgroups);
+  const env = { HOME: home, PATH: process.env.PATH, INOTIFY_FILE: inotify, MEMINFO: meminfo, TOAST_SETTLE_S: '0', CGROUP_ROOT: cgroups };
   return {
     home,
     meminfo,
@@ -86,10 +91,29 @@ describe('iphone-linux doctor', () => {
     expect(result.text).toContain('sysctl --system');
   });
 
+  const android = '7 qemu-system-x86 /sdk/emulator/qemu/linux-x86_64/qemu-system-x86_64-headless -avd tb_emu -no-window\n';
+  const narration = '8 python3 /home/x/.cache/uv/bin/python3 /tools/lib/films/tts.py --model 1.7B\n';
+
   it('fails while an Android emulator runs, by program name', () => {
-    expect(phone({ ps: 'bash\nqemu-system-x86\n' }).run('doctor').status).toBe(1);
-    // earlyoom's command line names qemu; its program name does not
-    expect(phone({ ps: 'bash\nearlyoom\n' }).run('doctor').status).toBe(0);
+    const result = phone({ ps: android }).run('doctor');
+    expect(result.status).toBe(1);
+    expect(result.text).toContain('--user-override');
+    // earlyoom's command line names qemu; its program name does not (the default ps)
+    expect(phone().run('doctor').status).toBe(0);
+  });
+
+  it('fails while the films narration runs', () => {
+    expect(phone({ ps: narration }).run('doctor').status).toBe(1);
+  });
+
+  it('only warns about an Android emulator with --user-override', () => {
+    const result = phone({ ps: android }).run('doctor', '--user-override');
+    expect(result.status).toBe(0);
+    expect(result.text).toContain('warn: --user-override');
+  });
+
+  it('rejects an unknown flag', () => {
+    expect(phone().run('doctor', '--force').status).toBe(1);
   });
 
   it('warns, and still passes, when memory is short and the phone is off', () => {
@@ -115,6 +139,20 @@ describe('iphone-linux start', () => {
   it('boots a phone that is off', () => {
     const p = phone({ status: 'p\tstopped\tiPhone18,1\n' });
     expect(p.run('start').status).toBe(0);
+    expect(p.calls()).toContain('up');
+  });
+
+  it('refuses to boot the phone beside an Android emulator', () => {
+    const p = phone({ status: 'p\tstopped\tiPhone18,1\n', ps: '7 qemu-system-x86 qemu -avd tb_emu\n' });
+    const result = p.run('start');
+    expect(result.status).toBe(1);
+    expect(result.text).toContain('--user-override');
+    expect(p.calls()).not.toContain('up');
+  });
+
+  it('boots it beside one with --user-override', () => {
+    const p = phone({ status: 'p\tstopped\tiPhone18,1\n', ps: '7 qemu-system-x86 qemu -avd tb_emu\n' });
+    expect(p.run('start', '--user-override').status).toBe(0);
     expect(p.calls()).toContain('up');
   });
 

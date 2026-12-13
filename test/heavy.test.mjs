@@ -1,0 +1,184 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const tools = fileURLToPath(new URL('..', import.meta.url));
+const heavy = join(tools, 'scripts/lib/heavy.sh');
+const fixtures = [];
+
+afterEach(() => {
+  for (const directory of fixtures.splice(0)) rmSync(directory, { recursive: true, force: true });
+});
+
+const qemu = (pid, ...args) => `${pid} qemu-system-x86 /sdk/emulator/qemu/linux-x86_64/qemu-system-x86_64-headless ${args.join(' ')}\n`;
+const earlyoom = '3 earlyoom /usr/bin/earlyoom -m 3 --prefer ^(qemu-system-x86|node|java)$\n';
+const GiB = 1073741824;
+
+/**
+ * A machine: `ps` answers from a file (pid, program, command line), a cgroup
+ * tree stands in for /sys/fs/cgroup, and `emulator` and `uv` log their calls
+ * instead of running.
+ */
+function machine({ ps = earlyoom, phone } = {}) {
+  const home = mkdtempSync(join(tmpdir(), 'heavy-'));
+  fixtures.push(home);
+  const bin = join(home, 'bin');
+  const sdk = join(home, 'sdk');
+  mkdirSync(bin);
+  mkdirSync(join(sdk, 'emulator'), { recursive: true });
+  const stub = (path, body) => {
+    writeFileSync(path, `#!/usr/bin/env bash\n${body}\n`);
+    chmodSync(path, 0o755);
+  };
+  const calls = join(home, 'calls.log');
+  writeFileSync(join(home, 'ps'), ps);
+  stub(join(bin, 'ps'), `cat "${home}/ps"`);
+  stub(join(bin, 'uv'), `echo "uv $*" >> "${calls}"`);
+  stub(join(sdk, 'emulator', 'emulator'), `[ "$1" = -accel-check ] && { echo "accel: 0"; exit 0; }\necho "emulator $*" >> "${calls}"`);
+  const cgroups = join(home, 'cgroup');
+  if (phone !== undefined) {
+    const slice = join(cgroups, 'user.slice/user-1001.slice/user@1001.service/x86sim.slice');
+    mkdirSync(slice, { recursive: true });
+    writeFileSync(join(slice, 'cgroup.events'), `populated ${phone.populated ? 1 : 0}\nfrozen 0\n`);
+    writeFileSync(join(slice, 'memory.current'), `${phone.bytes}\n`);
+  } else mkdirSync(cgroups);
+  const env = { HOME: home, PATH: `${bin}:${process.env.PATH}`, ANDROID_HOME: sdk, CGROUP_ROOT: cgroups, CI_TOOLS: tools };
+  const run = (program, args, cwd = home) => {
+    const result = spawnSync(program, args, { encoding: 'utf8', env, cwd });
+    return { ...result, text: result.stdout + result.stderr };
+  };
+  return {
+    home,
+    env,
+    run,
+    calls: () => (existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n') : []),
+    heavy: (...args) => run('bash', [heavy, ...args]),
+    emulator: (...args) => run('bash', [join(tools, 'scripts/emulator.sh'), ...args]),
+  };
+}
+
+describe('heavy.sh', () => {
+  it('names an Android emulator by its program, with its AVD and whether it is read-only', () => {
+    const m = machine({ ps: earlyoom + qemu(7, '-avd', 'tb_emu', '-no-window') + qemu(9, '-avd', 'tb_emu', '-read-only') });
+    expect(m.heavy().stdout).toBe('android 7 tb_emu rw\nandroid 9 tb_emu ro\n');
+  });
+
+  it('ignores earlyoom, whose command line names qemu, java and node', () => {
+    expect(machine().heavy().stdout).toBe('');
+  });
+
+  it('names the Firestore emulator and the films narration by their programs', () => {
+    const ps = [
+      '11 java java -jar /home/x/.cache/firebase/emulators/cloud-firestore-emulator-v1.19.jar --port 61300',
+      '12 python3 /home/x/.cache/uv/python3 /tools/lib/films/tts.py --model 1.7B',
+      '13 python3 python3 scripts/tutorials/asr_check.py --lines l.json',
+      '14 python3 python3 other.py --name tts.py.bak',
+      '15 bash bash -c echo lib/films/tts.py',
+    ].join('\n');
+    expect(machine({ ps }).heavy().stdout).toBe('firebase 11\nnarration 12\nnarration 13\n');
+  });
+
+  it("counts a phone, booting or up, whenever x86Sim's slice holds processes", () => {
+    expect(machine({ phone: { populated: true, bytes: 6 * GiB } }).heavy().stdout).toMatch(/^iphone .*user@1001\.service\/x86sim\.slice\n$/);
+    expect(machine({ phone: { populated: true, bytes: 5e6 } }).heavy().stdout).toMatch(/^iphone /);
+    expect(machine({ phone: { populated: false, bytes: 6 * GiB } }).heavy().stdout).toBe('');
+    expect(machine({ phone: { populated: true, bytes: 6 * GiB } }).heavy('--describe').stdout).toMatch(/^an iPhone simulator, holding 6\.0 GB/);
+  });
+
+  it('describes each line for a person with --describe', () => {
+    const text = machine({ ps: qemu(7, '-avd', 'tb_emu') }).heavy('--describe').stdout;
+    expect(text).toContain('an Android emulator (tb_emu rw): pid 7');
+  });
+});
+
+describe('emulator headless and window', () => {
+  it('boot the AVD when nothing else runs', () => {
+    const m = machine();
+    expect(m.emulator('headless').status).toBe(0);
+    expect(m.calls()).toEqual([expect.stringMatching(/^emulator -avd tb_emu -no-window .*-no-snapshot$/)]);
+  });
+
+  it('refuse beside any Android emulator, and say how to override', () => {
+    const m = machine({ ps: qemu(7, '-avd', 'other_avd') });
+    const result = m.emulator('headless');
+    expect(result.status).toBe(1);
+    expect(result.text).toContain('an Android emulator (other_avd rw): pid 7');
+    expect(result.text).toContain('--user-override');
+    expect(m.calls()).toEqual([]);
+  });
+
+  it('refuse beside an iPhone simulator or the narration, but not beside Firebase emulators', () => {
+    expect(machine({ phone: { populated: true, bytes: 6 * GiB } }).emulator('window').status).toBe(1);
+    expect(machine({ ps: '12 python3 python3 /tools/lib/films/tts.py\n' }).emulator('headless').status).toBe(1);
+    expect(machine({ ps: '11 java java -jar cloud-firestore-emulator-v1.19.jar\n' }).emulator('headless').status).toBe(0);
+  });
+
+  it('boot beside another AVD with --user-override', () => {
+    const m = machine({ ps: qemu(7, '-avd', 'other_avd') });
+    expect(m.emulator('headless', '--user-override').status).toBe(0);
+    expect(m.calls()).toHaveLength(1);
+  });
+
+  it('boot a second copy of the AVD only when every copy is read-only', () => {
+    const writable = machine({ ps: qemu(7, '-avd', 'tb_emu') });
+    const refused = writable.emulator('headless', '--user-override', '--read-only');
+    expect(refused.status).toBe(1);
+    expect(refused.text).toContain('every copy is --read-only');
+    expect(writable.calls()).toEqual([]);
+
+    expect(machine({ ps: qemu(7, '-avd', 'tb_emu', '-read-only') }).emulator('headless', '--user-override').status).toBe(1);
+
+    const readOnly = machine({ ps: qemu(7, '-avd', 'tb_emu', '-read-only') });
+    expect(readOnly.emulator('headless', '--user-override', '--read-only').status).toBe(0);
+    expect(readOnly.calls()).toEqual([expect.stringContaining('-no-snapshot -read-only')]);
+  });
+
+  it('reject an unknown flag', () => {
+    expect(machine().emulator('headless', '--force').status).toBe(2);
+  });
+});
+
+describe('films tts and asr', () => {
+  function app(m) {
+    const root = join(m.home, 'app');
+    mkdirSync(join(root, 'films'), { recursive: true });
+    const config = JSON.parse(readFileSync(new URL('./fixtures/minimal.json', import.meta.url), 'utf8'));
+    writeFileSync(join(root, 'ci-tools.json'), JSON.stringify({ ...config, films: { module: 'films/films.mjs', site: 'some-help' } }));
+    writeFileSync(
+      join(root, 'films/films.mjs'),
+      `const say = (t) => ({ say: t, do: async () => {} });
+export default {
+  catalogue: [{ id: 'a' }], variants: ['phone'], fileName: (id, v, k) => id + '-' + v + '.' + k,
+  films: [{ id: 'a', steps: [say('Hello.')] }],
+  stack: async () => ({}), world: async () => ({}), signIn: async () => {}, ready: () => null,
+};\n`,
+    );
+    return (...args) => m.run(process.execPath, [join(tools, 'scripts/films.mjs'), ...args], root);
+  }
+
+  it('run when nothing heavy runs', () => {
+    const m = machine();
+    expect(app(m)('tts', '--wav', 'wav').status).toBe(0);
+    expect(m.calls()).toEqual([expect.stringContaining('lib/films/tts.py')]);
+  });
+
+  it('refuse beside Firebase emulators, a phone or another narration', () => {
+    for (const ps of ['11 java java -jar cloud-firestore-emulator-v1.19.jar\n', qemu(7, '-avd', 'tb_emu'), '12 python3 python3 /x/tts.py\n']) {
+      const m = machine({ ps });
+      const result = app(m)('asr', '--wav', 'wav');
+      expect(result.status).toBe(1);
+      expect(result.text).toContain('--user-override');
+      expect(m.calls()).toEqual([]);
+    }
+  });
+
+  it('run beside them with --user-override', () => {
+    const m = machine({ ps: qemu(7, '-avd', 'tb_emu') });
+    expect(app(m)('tts', '--wav', 'wav', '--user-override').status).toBe(0);
+    expect(m.calls()).toEqual([expect.stringMatching(/--out \S+\/app\/wav --threads 8$/)]);
+    expect(m.calls()[0]).not.toContain('--user-override');
+  });
+});

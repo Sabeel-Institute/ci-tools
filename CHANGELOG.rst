@@ -4,6 +4,19 @@ Changelog
 Unreleased
 ----------
 
+- One phone at a time on the shared Linux machine, held by the commands
+  rather than the apps' docs: ``emulator headless`` and ``window`` refuse
+  beside any Android emulator, an iPhone simulator or the films'
+  narration, not only beside the same AVD; ``iphone-linux start`` refuses
+  beside an Android emulator (``doctor`` reported it, nothing stopped the
+  boot); ``films tts`` and ``asr`` refuse beside a phone, Firebase
+  emulators or each other. ``--user-override`` runs beside them, when the
+  user asks for that. ``emulator --read-only`` boots a copy that forgets
+  its changes, the only way to run two copies of one AVD.
+  ``scripts/lib/heavy.sh`` finds what runs, a phone by x86Sim's slice,
+  whoever's session it is in. The README's "This machine" holds the
+  machine's memory facts and these rules, once for every app.
+
 - ``iphone-linux`` runs the iPhone debug app on an iPhone simulator on Linux
   (agent-sim): ``doctor`` (the inotify limit, no Android emulator beside it,
   memory), ``start`` (never reboots a running phone), ``app`` (Native's
