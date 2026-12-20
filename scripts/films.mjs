@@ -32,7 +32,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { config } from '../lib/config.mjs';
 import { toFirebase, toR2 } from '../lib/films/publish.mjs';
-import { checkFilms, checkLines, linesOf, recordFilms } from '../lib/films/record.mjs';
+import { checkFilms, checkLines, filmCuts, linesOf, recordFilms } from '../lib/films/record.mjs';
 
 const TOOLS = process.env.CI_TOOLS ?? resolve(import.meta.dirname, '..');
 const [task, ...given] = process.argv.slice(2);
@@ -143,6 +143,13 @@ if (task === 'lines') {
   if (args.variant && !mod.variants.includes(args.variant)) {
     console.error(`--variant must be one of ${mod.variants.join(', ')}, not ${args.variant}`);
     process.exit(2);
+  }
+  if (args.variant) {
+    const selected = mod.films.filter((f) => !only.size || only.has(f.id));
+    if (selected.length > 0 && selected.every((f) => !filmCuts(mod, f.id).includes(args.variant))) {
+      console.error(`no selected film has a ${args.variant} cut`);
+      process.exit(2);
+    }
   }
   const failures = await recordFilms(mod, { wavDir: need('wav'), outDir: need('out'), only, variant: args.variant });
   process.exit(failures ? 1 : 0);

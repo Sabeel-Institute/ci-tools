@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { checkFilms, checkLines, lineId, linesOf, vtt, vttStamp } from '../lib/films/record.mjs';
+import { checkFilms, checkLines, filmCuts, lineId, linesOf, vtt, vttStamp } from '../lib/films/record.mjs';
+import { filmFiles } from '../lib/films/publish.mjs';
 import { validate } from '../lib/config.mjs';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -52,6 +53,45 @@ describe('the help films', () => {
   it('take extras only as plain file names', () => {
     expect(checkFilms({ ...mod([{ id: 'a', steps: [step('Hi.')] }]), extras: ['agent.mp4'] })).toEqual([]);
     expect(checkFilms({ ...mod([{ id: 'a', steps: [step('Hi.')] }]), extras: ['../x.mp4'] })).toEqual(['extras must be a list of file names']);
+  });
+
+  it('lets a film name the cuts it has, and accepts a step only in one of its own cuts', () => {
+    const oneCut = {
+      ...mod([{ id: 'a', steps: [step('Hi.')] }, { id: 'b', steps: [{ ...step('Hi.'), cut: 'phone' }] }]),
+      variantsFor: (id) => (id === 'a' ? ['computer'] : ['phone', 'computer']),
+    };
+    expect(checkFilms(oneCut)).toEqual([]);
+    expect(filmCuts(oneCut, 'a')).toEqual(['computer']);
+    expect(filmCuts(oneCut, 'b')).toEqual(['phone', 'computer']);
+    expect(filmCuts(mod([{ id: 'a', steps: [step('Hi.')] }]), 'a')).toEqual(['phone', 'computer']);
+
+    const wrongStep = {
+      ...mod([{ id: 'a', steps: [{ ...step('Hi.'), cut: 'phone' }] }]),
+      variantsFor: () => ['computer'],
+    };
+    expect(checkFilms(wrongStep)).toEqual(['a step 1: no cut called phone']);
+
+    const unknownCut = { ...mod([{ id: 'a', steps: [step('Hi.')] }]), variantsFor: () => ['tablet'] };
+    expect(checkFilms(unknownCut)).toEqual(['a: variants name a cut the module does not: tablet']);
+
+    const noCuts = { ...mod([{ id: 'a', steps: [step('Hi.')] }]), variantsFor: () => [] };
+    expect(checkFilms(noCuts)).toEqual(['a: no cuts']);
+  });
+
+  it('asks for only the cuts each film has when publishing', () => {
+    const oneCut = {
+      ...mod([{ id: 'a', steps: [step('Hi.')] }, { id: 'b', steps: [step('Hi.')] }]),
+      variantsFor: (id) => (id === 'b' ? ['computer'] : ['phone', 'computer']),
+    };
+    expect(filmFiles(oneCut, new Set(['b']))).toEqual(['b-computer.mp4', 'b-computer.vtt']);
+    expect(filmFiles(oneCut)).toEqual([
+      'a-phone.mp4',
+      'a-phone.vtt',
+      'a-computer.mp4',
+      'a-computer.vtt',
+      'b-computer.mp4',
+      'b-computer.vtt',
+    ]);
   });
 
   it('refuse a module missing a part', () => {
@@ -164,5 +204,32 @@ export default {
     const result = app().run('--only', 'z');
     expect(result.status).toBe(2);
     expect(result.stderr).toContain('--only names no film: z');
+  });
+});
+
+describe('films record', () => {
+  it('refuses to ask for a phone cut of a film that has none', () => {
+    const root = mkdtempSync(join(tmpdir(), 'ci-tools-record-'));
+    try {
+      const base = JSON.parse(readFileSync(new URL('./fixtures/minimal.json', import.meta.url), 'utf8'));
+      writeFileSync(join(root, 'ci-tools.json'), JSON.stringify({ ...base, films: { module: 'films.mjs' } }));
+      writeFileSync(join(root, 'films.mjs'), `const step = { say: 'Hi.', do: async () => {} };
+export default {
+  catalogue: [{ id: 'a' }], variants: ['phone', 'computer'], variantsFor: () => ['computer'],
+  fileName: (id, v, kind) => \`\${id}-\${v}.\${kind === 'video' ? 'mp4' : 'vtt'}\`,
+  films: [{ id: 'a', steps: [step] }],
+  stack: async () => { throw new Error('stack should not start'); },
+  world: async () => ({}), signIn: async () => {}, ready: () => null,
+};\n`);
+      const result = spawnSync(process.execPath, [
+        fileURLToPath(new URL('../bin/sabeel-ci.mjs', import.meta.url)),
+        'films', 'record', '--wav', 'wav', '--out', 'out', '--only', 'a', '--variant', 'phone',
+      ], { cwd: root, encoding: 'utf8' });
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain('no selected film has a phone cut');
+      expect(result.stderr).not.toContain('stack should not start');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
