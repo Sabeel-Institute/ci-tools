@@ -705,6 +705,7 @@ the rest. The module's default export holds what differs between the apps;
 | Export | What it is |
 |---|---|
 | `catalogue`, `variants`, `fileName(id, variant, kind)` | The films the Help screen lists (from the app's shared package), the cuts (`phone`, `computer`) and each file's name |
+| `variantsFor?(id)` | The cuts one film has, when a film exists in fewer than the module's `variants` (a website-only film's computer cut, say); recording and publishing ask for only those |
 | `films` | One script per catalogued film: `{ id, as, start?, open?, permission?, before?, steps: [{ say, do, cut? }] }`. `as` signs in off camera; `start` is a path, or a function of the world; `open(t)` moves from there to where the narration starts, filmed and cut; `permission` is what `Notification.permission` reads; each step's `do(t)` acts while its line is said |
 | `stack()` | Brings up the emulators and the web build to film against; returns `{ web, stop }` |
 | `world()` | A fresh guide world for one film: made-up people and work, never anyone's real data |
@@ -714,8 +715,10 @@ the rest. The module's default export holds what differs between the apps;
 | `permission?` | What `Notification.permission` reads in a film that names none: `denied` unless given, which keeps the push nudge out |
 | `extras?` | File names made another way (a hand-made film) that `films publish` sends with the whole set, from the same directory |
 
-`checkFilms` refuses a module whose films and catalogue disagree, or whose
-step has nothing to say or do. The commands run in order:
+`checkFilms` refuses a module whose films and catalogue disagree, whose
+`variantsFor` names a cut the module does not have, or whose step has nothing
+to say or do, or is kept to a cut its film does not have. The commands run in
+order:
 
 1. `sabeel-ci films tts --wav <dir> [--only film,film]`: one WAV per line, with Qwen3-TTS
    (CustomVoice, the built-in `aiden` voice, a warm conversational
