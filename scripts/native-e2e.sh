@@ -294,8 +294,14 @@ E2E_BASE="http://127.0.0.1:${WEB_PORT}/" SEED_STRICT=1 node "$SEED" >"$LOGS/seed
   || { echo "native-e2e: the seed failed; see $LOGS/seed.log" >&2; exit 1; }
 # Every callable once, so each emulated function's worker is up before a flow
 # needs it: a first call can take longer than a flow waits (`ci-functions warm`).
-node "$CI_TOOLS/scripts/ci-functions.mjs" warm >"$LOGS/warm.log" 2>&1 \
-  || { echo "native-e2e: the emulated functions did not all start; see $LOGS/warm.log" >&2; exit 1; }
+# Not beside x86Sim's phone, whose machine is a person's too: the workers stay
+# up, and LMS's 75 took 10 GB in 43 s, in which something waited on memory 45%
+# of the time (measured; under 1% without). A flow calls a few, which start in
+# time on a machine that is not a CI runner.
+if [ "$PLATFORM-$(uname)" != ios-Linux ]; then
+  node "$CI_TOOLS/scripts/ci-functions.mjs" warm >"$LOGS/warm.log" 2>&1 \
+    || { echo "native-e2e: the emulated functions did not all start; see $LOGS/warm.log" >&2; exit 1; }
+fi
 if [ -n "${WEB_PID:-}" ]; then stop_tree "$WEB_PID"; WEB_PID=; fi
 # What the app reaches on this machine's 127.0.0.1 (LMS's media store signs
 # its URLs for it), which on the Android emulator is the emulator itself. The

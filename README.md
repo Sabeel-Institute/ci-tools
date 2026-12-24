@@ -91,7 +91,7 @@ the pre-merge SDK check names it with the `npm install` that takes it.
 | `nightly-issue <check>=<outcome>…` | The Nightly workflow's one `nightly` issue: opened or commented on when a check did not pass, closed on a night that passes |
 | `ci-functions require-ci\|plan\|verify` | Guards around a Cloud Functions deploy; `plan` names a new public function, whose invoker is bound by hand |
 | `ci-functions health` | Every callable in production answers for itself; the Health workflow runs it every half hour |
-| `ci-functions warm` | Every callable on the local emulators, once, so each function's worker is up; `native-e2e` runs it after the seed |
+| `ci-functions warm` | Every callable on the local emulators, once, so each function's worker is up; `native-e2e` runs it after the seed, but not beside x86Sim's phone, whose memory the workers would take |
 | `ci-premerge <task>` | Pull-request builds with no secrets: `sdk`, `backend`, `prepare`, `bundles` (the production JavaScript of both phones, through Hermes), `android`, `ios` |
 | `docs-only` | Whether a pull request changes documentation alone, and whether it is a release's own ("Documentation-only pull requests" below) |
 | `native-fingerprint debug\|release` | Each platform's cache key: the Expo fingerprint of the native inputs its debug build (`debug`) or release build (`release`) compiles ("Native builds in CI" below) |
@@ -505,8 +505,8 @@ with Maestro's own iPhone driver, which is a UI test x86Sim can run. Maestro
 reaches a simulator through a few Mac commands (`xcrun simctl`, `xcodebuild
 test-without-building`, `applesimutils`, `plutil`); `scripts/lib/x86sim/` has
 a stand-in for each it calls, first on PATH for that run alone. LMS's two
-flows took 12 min 42 s here, 16 min with the emulators, the seed and Metro,
-against 43 min for the Mac job; a scroll takes about twice as long as there,
+flows took 10 to 13 min here, 12 to 16 with the phone's boot, the emulators,
+the seed and Metro, against 43 for the Mac job; a scroll takes about twice as long as there,
 so a step's timeout needs that room. What the stand-ins do beyond passing a
 command on:
 
