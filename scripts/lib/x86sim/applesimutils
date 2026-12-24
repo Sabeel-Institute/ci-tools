@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# applesimutils --byId <udid> --bundle <id> --setPermissions a=YES,b=NO,c=unset
+# as Maestro calls it when an app is launched, answered by x86Sim (see xcrun
+# beside this). A permission x86Sim has no switch for is left as it is, so the
+# app asks for it on screen as it would on a new phone.
+[ "$#" -eq 6 ] && [ "$1 $3 $5" = "--byId --bundle --setPermissions" ] \
+  || { echo "applesimutils (x86Sim): only --byId --bundle --setPermissions is answered here" >&2; exit 1; }
+# iOS ends a running app when x86Sim changes a permission of its, granted
+# before or not, and the real tool does not: `launchApp` with `stopApp: false`
+# would restart the app it means to bring back. A fresh start sets them anyway.
+[[ $(x86sim --phone "$2" app-state "$4" 2>/dev/null) != *": running"* ]] || exit 0
+IFS=, read -ra permissions <<<"$6"
+for permission in "${permissions[@]}"; do
+  case ${permission#*=} in
+    YES | always | inuse | limited) action=grant ;;
+    NO | never) action=revoke ;;
+    *) action=reset ;;
+  esac
+  service=${permission%%=*}
+  case $service in
+    calendar | camera | contacts | homekit | microphone | motion | photos | reminders | siri) ;;
+    medialibrary) service=media-library ;;
+    *) continue ;;
+  esac
+  x86sim --phone "$2" privacy "$action" "$service" "$4" >/dev/null
+done

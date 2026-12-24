@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# `xcrun simctl`, as Maestro and native-e2e call it, answered by x86Sim: how
+# the flows in maestro/ run unchanged on the iPhone simulator on Linux
+# (README, "An iPhone on Linux"). `iphone-linux flows` puts this directory
+# first on PATH; nothing else uses it. x86sim takes simctl's own commands and
+# a device by its UDID, so most of this is the order of the arguments.
+
+[ "${1:-}" = simctl ] || { echo "xcrun (x86Sim): only simctl is answered here, not ${1:-nothing}" >&2; exit 1; }
+command=${2:-}
+shift 2 || { echo "xcrun simctl (x86Sim): no command" >&2; exit 1; }
+
+case $command in
+  # `list -j`, `list devices available -j`: this user's phones.
+  list) exec node "$(dirname "${BASH_SOURCE[0]}")/simctl-list.mjs" ;;
+
+  # The phone is booted by `iphone-linux start`, whose rules a boot here would
+  # pass by: already up is all these can say.
+  boot | bootstatus)
+    x86sim --phone "$1" spawn launchctl list >/dev/null 2>&1 \
+      || { echo "xcrun simctl (x86Sim): $1 is not running (sabeel-ci iphone-linux start)" >&2; exit 1; } ;;
+
+  # simctl launch [options] <device> <bundle id> [arguments]
+  launch)
+    options=()
+    while [[ ${1:-} == -* ]]; do options+=("$1"); shift; done
+    device=$1; shift
+    exec x86sim --phone "$device" launch ${options[@]+"${options[@]}"} "$@" ;;
+
+  # A PID here is the phone's own, which on a Mac is the Mac's too: Maestro
+  # ends its driver with `kill <that PID>`, and on Linux that number is some
+  # other process of this user's. With no PID it stops the driver through
+  # simctl instead.
+  spawn)
+    device=$1; shift
+    if [ "$*" = "launchctl list" ]; then
+      # The translator writes lines of its own (arm64host: ...) ahead of the list.
+      x86sim --phone "$device" spawn launchctl list 2>/dev/null \
+        | awk -F '\t' -v OFS='\t' '/^arm64host:/ { next } listed++ { $1 = "-" } { print }'
+    else
+      exec x86sim --phone "$device" spawn "$@"
+    fi ;;
+
+  # Maestro pipes this through plutil for JSON (the stand-in beside this one).
+  listapps) exec x86sim --phone "$1" listapps --json ;;
+
+  io)
+    device=$1; shift
+    if [ "$1" = recordVideo ]; then
+      # x86sim's recorder has no --force; it writes over the file.
+      arguments=()
+      for argument in "$@"; do [ "$argument" = --force ] || arguments+=("$argument"); done
+      set -- "${arguments[@]}"
+    fi
+    exec x86sim --phone "$device" io "$@" ;;
+
+  install | uninstall | terminate | get_app_container | openurl | addmedia | location | privacy | keychain | status_bar | push | ui)
+    device=$1; shift
+    exec x86sim --phone "$device" "$command" "$@" ;;
+
+  *) echo "xcrun simctl (x86Sim): \"$command\" is not answered here" >&2; exit 1 ;;
+esac

@@ -19,7 +19,7 @@
   },
   "scripts": {
     "test": "vitest run",
-    "lint:shell": "shellcheck -x scripts/*.sh scripts/lib/*.sh",
+    "lint:shell": "shellcheck -x scripts/*.sh scripts/lib/*.sh scripts/lib/x86sim/applesimutils scripts/lib/x86sim/plutil scripts/lib/x86sim/xcodebuild scripts/lib/x86sim/xcrun",
     "lint:workflows": "rm -rf .rendered && node scripts/workflows.mjs --to .rendered/full --config test/fixtures/full.json && node scripts/workflows.mjs --to .rendered/minimal --config test/fixtures/minimal.json && actionlint -color -config-file workflows/actionlint.yaml .github/workflows/*.yml .rendered/*/*.yml"
   },
   "dependencies": {

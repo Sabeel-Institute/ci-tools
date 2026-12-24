@@ -8,7 +8,8 @@ set -euo pipefail
 #
 #   sabeel-ci native-e2e                     # every flow, Android
 #   sabeel-ci native-e2e maestro/<flow>.yaml # one flow
-#   sabeel-ci native-e2e --ios [flow]        # the iOS simulator (macOS)
+#   sabeel-ci native-e2e --ios [flow]        # the iOS simulator: Xcode's on macOS,
+#                                            # x86Sim's running phone on Linux
 #   sabeel-ci native-e2e --build <dir> ...   # install what native-build made in <dir>
 #   sabeel-ci native-e2e --seed <script> ... # seed with <script>, not the app's own
 #   sabeel-ci native-e2e --clean-status-bar ... # 9:41, full signal and battery
@@ -20,7 +21,9 @@ set -euo pipefail
 # the iPhone model to run on (lib/ios-simulator.sh).
 #
 # Android needs one booted emulator (`sabeel-ci emulator headless` here,
-# `ci-avd` in CI); iOS boots the simulator it built for (lib/ios-simulator.sh).
+# `ci-avd` in CI); iOS boots the simulator it built for (lib/ios-simulator.sh),
+# or on Linux takes the phone `iphone-linux start` booted, with lib/x86sim's
+# stand-ins for the Mac commands Maestro calls.
 # Maestro comes from `install-maestro`. Each flow is told the installed app's
 # id as APP_ID.
 #
@@ -161,6 +164,11 @@ if [ "$PLATFORM" = android ]; then
   fi
 else
   APP_ID=$(node -p "require('./app/app.json').expo.ios.bundleIdentifier")
+  if [ "$(uname)" = Linux ]; then
+    export PATH="$CI_TOOLS/scripts/lib/x86sim:$HOME/.local/bin:$PATH"
+    export TMPDIR=/tmp # x86Sim mounts nowhere else (iphone-linux.sh)
+    bash "$CI_TOOLS/scripts/iphone-linux.sh" running
+  fi
 fi
 command -v maestro >/dev/null || PATH="$(bash "$CI_TOOLS/scripts/install-maestro.sh"):$PATH"
 for port in "$METRO_PORT" "$WEB_PORT"; do
@@ -220,7 +228,8 @@ else
   [ -n "$app" ] || { echo "native-e2e: no simulator app in $BUILD (sabeel-ci native-build ios)" >&2; exit 1; }
   # shellcheck source-path=SCRIPTDIR source=lib/ios-simulator.sh
   . "$CI_TOOLS/scripts/lib/ios-simulator.sh"
-  DEVICE=$(ios_simulator)
+  if [ "$(uname)" = Linux ]; then DEVICE=$(x86sim getenv "${SABEEL_IPHONE:-sabeel}" SIMULATOR_UDID)
+  else DEVICE=$(ios_simulator); fi
   # Booted, or its boot (`sabeel-ci ios-boot`, the Native workflow's first
   # step) finished, then left to quieten before anything else starts. A
   # simulator that has just booted keeps a CI Mac busy for about eleven
@@ -233,7 +242,7 @@ else
     || { echo "native-e2e: simulator $DEVICE did not boot; see $LOGS/simulator-boot.log" >&2; exit 1; }
   xcrun simctl install "$DEVICE" "$app"
   echo "Installed $APP_ID on simulator $DEVICE"
-  wait_for_quiet 60 600
+  [ "$(uname)" = Linux ] || wait_for_quiet 60 600
   # Maestro's driver starts on the simulator; ten minutes rather than its two.
   export MAESTRO_DRIVER_STARTUP_TIMEOUT="${MAESTRO_DRIVER_STARTUP_TIMEOUT:-600000}"
 fi

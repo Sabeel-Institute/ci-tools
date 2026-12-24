@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# `xcodebuild test-without-building`, as Maestro starts its driver with it,
+# answered by x86Sim's own test runner (see xcrun beside this). The driver is
+# a UI test that never ends: it serves Maestro's requests until it is stopped.
+
+[ "${1:-}" = test-without-building ] || { echo "xcodebuild (x86Sim): only test-without-building is answered here, not ${1:-nothing}" >&2; exit 1; }
+shift
+while [ $# -gt 1 ]; do
+  case $1 in
+    -xctestrun) xctestrun=$2 ;;
+    -destination) device=${2#id=} ;;
+    -derivedDataPath) out=$2 ;;
+    *) echo "xcodebuild (x86Sim): unknown argument $1" >&2; exit 1 ;;
+  esac
+  shift 2
+done
+: "${xctestrun:?-xctestrun}" "${device:?-destination id=<udid>}" "${out:?-derivedDataPath}"
+
+# XCTest's screen recording of the test, which here is the whole run.
+sed -i 's|<string>screenRecording</string>|<string>screenshots</string>|' "$xctestrun"
+
+# Ending this process leaves the driver serving on the phone, and the next run
+# would talk to the old one: it is stopped with it.
+runner=$(sed -n '/<key>TestHostBundleIdentifier</{n;s|.*<string>\(.*\)</string>.*|\1|p;q}' "$xctestrun")
+stop() {
+  trap - EXIT INT TERM
+  kill "$test" 2>/dev/null || true
+  x86sim --phone "$device" terminate "$runner" >/dev/null 2>&1 || true
+}
+x86sim --phone "$device" test --xctestrun "$xctestrun" --out "$out/x86sim" --collect-test-diagnostics never &
+test=$!
+trap stop EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+wait "$test"

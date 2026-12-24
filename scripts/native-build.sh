@@ -33,6 +33,8 @@ case "$PLATFORM" in
   *) echo "native-build: $usage" >&2; exit 2 ;;
 esac
 : "${CI_TOOLS:?run this as sabeel-ci native-build}"
+# x86Sim mounts under /tmp or not at all (iphone-linux.sh).
+[ "$PLATFORM-$(uname -s)" != ios-Linux ] || export TMPDIR=/tmp
 mkdir -p "${args[1]}"
 OUT=$(cd "${args[1]}" && pwd)
 ON_CI=false
