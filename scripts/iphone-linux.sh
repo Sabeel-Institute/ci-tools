@@ -7,6 +7,9 @@ set -euo pipefail
 #   sabeel-ci iphone-linux stop
 #   sabeel-ci iphone-linux app [--sha <commit>] [--dir <dir>]
 #   sabeel-ci iphone-linux build [--fresh]
+#   sabeel-ci iphone-linux flows [native-e2e's options] [flow]
+#   sabeel-ci iphone-linux as-new
+#   sabeel-ci iphone-linux sound [<seconds>]
 #   sabeel-ci iphone-linux tap <text> [--then <text>]
 #   sabeel-ci iphone-linux dismiss-toasts
 #   sabeel-ci iphone-linux open <url> --ready <text>
@@ -39,6 +42,15 @@ set -euo pipefail
 #                    and installs it when the phone runs. A build of the
 #                    same native inputs is kept and reused, so only a native
 #                    change builds again; a JavaScript change needs none.
+#   flows            the app's Maestro flows on the phone, booted if it is not:
+#                    `native-e2e --ios`, the same flows as on GitHub's Mac.
+#   as-new           the installed app put back as first installed, signed out
+#                    and with nothing kept. A re-seed empties the Auth
+#                    emulator, and an app still signed in as an account that
+#                    is gone waits on a spinner for good.
+#   sound            whether the phone is playing anything a person would hear,
+#                    and how loud, over 3 seconds unless given; exits 1 on
+#                    silence. Nothing comes out of this machine's speakers.
 #   tap              taps the first element whose text matches, and refuses a
 #                    disabled one; with --then, waits for what the tap should
 #                    show and taps once more if it does not (the first tap
@@ -51,18 +63,24 @@ set -euo pipefail
 #                    is dropped without a word.
 #
 # SABEEL_IPHONE names the phone (default sabeel), shared by every app as
-# tb_emu is. Test hooks: INOTIFY_FILE, MEMINFO, STOP_AT_MEMORY_GB,
-# TOAST_SETTLE_S, CGROUP_ROOT, BOOT_WAIT_S.
+# tb_emu is. SABEEL_IPHONE_FIDELITY=high boots it at an iPhone's full 3x with
+# every animation, for a screenshot to show or an animation to judge. Test hooks: INOTIFY_FILE, MEMINFO, STOP_AT_MEMORY_GB,
+# TOAST_SETTLE_S, CGROUP_ROOT, BOOT_WAIT_S, TMP_DIR, MOUNTS.
 
 export PATH="$HOME/.local/bin:$PATH"
 cmd=${1:-}
 [ $# -gt 0 ] && shift
 
 usage() {
-  sed -n '5,12p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '5,15p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 die() { echo "iphone-linux: $*" >&2; exit 1; }
+# x86Sim is an AppImage, which mounts itself under TMPDIR, and Ubuntu's
+# AppArmor lets it mount under /tmp alone: any other TMPDIR ends every x86sim
+# command with "fusermount: mount failed: Permission denied".
+export TMPDIR=/tmp
+
 need_x86sim() {
   command -v x86sim >/dev/null 2>&1 || die "x86sim is not on PATH (setup: ci-tools README, \"An iPhone on Linux\")"
 }
@@ -113,9 +131,18 @@ beside() {
   return 0
 }
 
+# What this user may still write to /tmp, in MB. A tmpfs mounted with usrquota
+# (systemd's own /tmp) stops one user at 80% of it, which df does not show.
+tmp_room_mb() {
+  local size used
+  read -r size used < <(df -Pm "${TMP_DIR:-/tmp}" | awk 'NR == 2 { print $2, $3 }')
+  if grep -qE ' /tmp tmpfs [^ ]*usrquota' "${MOUNTS:-/proc/mounts}"; then size=$((size * 80 / 100)); fi
+  echo $((size > used ? size - used : 0))
+}
+
 doctor() {
   need_x86sim
-  local failed=0 limit want=1024 avail busy line
+  local failed=0 limit want=1024 avail busy line room
   if x86sim device path "$phone" >/dev/null 2>&1; then
     echo "ok    phone $phone exists"
   else
@@ -129,6 +156,12 @@ doctor() {
     failed=1
   else
     echo "ok    inotify instances: $limit"
+  fi
+  room=$(tmp_room_mb)
+  if [ "$room" -lt 1024 ]; then
+    echo "warn: /tmp has $room MB left for this user; a suite that fills it fails with \"UNKNOWN: unknown error, write\" (du -sh /tmp/* | sort -h)" >&2
+  else
+    echo "ok    /tmp has $room MB left"
   fi
   busy=$(beside)
   if [ -z "$busy" ]; then
@@ -177,11 +210,21 @@ start() {
     fi
     echo "--user-override: booting the phone beside what runs; this machine will swap" >&2
   fi
+  # Applies at a boot. "fast" draws at 2x rather than 3x, the same layout, with
+  # Reduce Motion on: Maestro waits for a still screen by comparing two
+  # screenshots, 1.7 s a time at 3x and 0.8 s at 2x.
+  sim fidelity "${SABEEL_IPHONE_FIDELITY:-fast}" >/dev/null || die "x86sim could not set $phone's drawing"
   x86sim start "$phone" 9>&- || die "x86sim refused to boot $phone (above)"
   heavy_wait_for iphone
   heavy_unlock
   sim wait home "${BOOT_WAIT_S:-300}" >/dev/null || die "$phone showed no home screen after ${BOOT_WAIT_S:-300} s"
   echo "phone $phone is up"
+}
+
+# For native-e2e, which drives a running phone and boots none.
+running() {
+  need_x86sim
+  phone_running || die "phone $phone is not running (sabeel-ci iphone-linux start)"
 }
 
 stop() {
@@ -293,12 +336,44 @@ build() {
   fi
 }
 
+flows() {
+  phone_running || start
+  exec bash "$CI_TOOLS/scripts/native-e2e.sh" --ios "$@"
+}
+
+as_new() {
+  need_x86sim
+  phone_running || die "phone $phone is not running (sabeel-ci iphone-linux start)"
+  local id installed copy
+  id=$(node -p "require('./app/app.json').expo.ios.bundleIdentifier")
+  installed=$(sim get_app_container "$id" 2>/dev/null) || die "$id is not on $phone (sabeel-ci iphone-linux build)"
+  copy=$(mktemp -d)
+  cp -a "$installed" "$copy/"
+  sim uninstall "$id" >/dev/null
+  sim install "$copy/$(basename "$installed")" >/dev/null || die "could not put $id back; the app is in $copy"
+  rm -rf "$copy"
+  echo "$id is as first installed on $phone"
+}
+
+sound() {
+  need_x86sim
+  phone_running || die "phone $phone is not running (sabeel-ci iphone-linux start)"
+  [[ $1 =~ ^[1-9][0-9]?$ ]] || die "sound: seconds must be 1 to 99, not \"$1\""
+  local device
+  device=$(x86sim device path "$phone")
+  node "$(dirname "${BASH_SOURCE[0]}")/lib/x86sim/sound.mjs" "$(dirname "$device")/run-a64-$phone/simaudio-tap.sock" "$1"
+}
+
 case $cmd in
   doctor) options "$@"; doctor ;;
   start) options "$@"; start ;;
+  running) running ;;
   stop) [ $# = 0 ] || die "stop: unknown argument $1"; stop ;;
   app) app "$@" ;;
   build) build "$@" ;;
+  flows) flows "$@" ;;
+  sound) [ $# -le 1 ] || die "sound: unknown argument $2"; sound "${1:-3}" ;;
+  as-new) [ $# = 0 ] || die "as-new: unknown argument $1"; as_new ;;
   tap) tap "$@" ;;
   dismiss-toasts) dismiss_toasts ;;
   open) open_url "$@" ;;

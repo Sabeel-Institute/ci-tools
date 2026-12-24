@@ -70,6 +70,12 @@ fine.
   or with the `ios` label, and the `native` gate works that out from the same
   facts the `ios` job's condition reads: change one, change both
   (`docsOnly.test.mjs` runs the gate).
+- **The flows have one version, for every phone.** On Linux they run through
+  stand-ins for the Mac commands Maestro calls (`scripts/lib/x86sim/`, held
+  to Maestro's own calls by `x86simStandIns.test.mjs`), never through flows
+  or an interpreter of our own. A stand-in answers what Maestro calls and
+  refuses the rest by name; when `install-maestro` moves to a new version,
+  run `iphone-linux flows` once in an app.
 - **A failed flow runs once more on its own, and only once.** `native-e2e`
   reads Maestro's JUnit report (`scripts/lib/maestro-report.mjs`) for the
   flows that failed or never ran; one that passes then is reported flaky,

@@ -91,7 +91,7 @@ the pre-merge SDK check names it with the `npm install` that takes it.
 | `nightly-issue <check>=<outcome>…` | The Nightly workflow's one `nightly` issue: opened or commented on when a check did not pass, closed on a night that passes |
 | `ci-functions require-ci\|plan\|verify` | Guards around a Cloud Functions deploy; `plan` names a new public function, whose invoker is bound by hand |
 | `ci-functions health` | Every callable in production answers for itself; the Health workflow runs it every half hour |
-| `ci-functions warm` | Every callable on the local emulators, once, so each function's worker is up; `native-e2e` runs it after the seed |
+| `ci-functions warm` | Every callable on the local emulators, once, so each function's worker is up; `native-e2e` runs it after the seed, but not beside x86Sim's phone, whose memory the workers would take |
 | `ci-premerge <task>` | Pull-request builds with no secrets: `sdk`, `backend`, `prepare`, `bundles` (the production JavaScript of both phones, through Hermes), `android`, `ios` |
 | `docs-only` | Whether a pull request changes documentation alone, and whether it is a release's own ("Documentation-only pull requests" below) |
 | `native-fingerprint debug\|release` | Each platform's cache key: the Expo fingerprint of the native inputs its debug build (`debug`) or release build (`release`) compiles ("Native builds in CI" below) |
@@ -113,10 +113,10 @@ the pre-merge SDK check names it with the `npm install` that takes it.
 | `jdk21` | The home of a JDK 21 or later, for the emulators (`SABEEL_JDK21_HOME`, `~/opt/jdk-21`, `JAVA_HOME`, `java`) |
 | `emulator headless\|window [--user-override] [--read-only]\|list\|shot <name>\|kill [serial]` | This machine's AVD (`tb_emu`, or `SABEEL_AVD`): boot it, without KVM in software. Refuses beside any Android emulator, an iPhone simulator or the films' narration, and names what runs and where it was started ("This machine" below); `list` names them all |
 | `check-release <aab>` | Five cold starts of a release bundle on an emulator |
-| `native-e2e [--ios] [--build <dir>] [--seed <script>] [--clean-status-bar] [flow]` | The Maestro flows in `maestro/` against the debug build in `<dir>` (from `native-build`), or one it builds, and the app's emulators, seeded by `scripts/seed-emulators.mjs` or `<script>` run with `SEED_STRICT=1` (a seed that skips a step it could not do must fail when that is set), on the one booted Android device or an iPhone simulator (`IOS_SIMULATOR` names the model, by default `iPhone 18 Pro`; `iPhone 18 Pro Max` for store screenshots); `--clean-status-bar` shows 9:41 with full signal and battery, for store screenshots, and puts the status bar back after; screenshots, Maestro's report and the logs in `shots/native/`, `resources.log` among them: memory, swap, disk, load and the largest processes every 20 s, also printed to the job's log in CI, where a runner shut down for running out of memory cannot lose it. A flow that fails runs once more on its own, with the flows a run that ended early never reached; one that passes then is named flaky (`shots/native/flaky.txt`, and a warning on the GitHub job), and the run passes. The second try's report and screens are in `report-retry.xml` and `retry/`. A `--build` inside `shots/native/`, which each run clears, is refused. Copies the flows' shared steps from ci-tools' `maestro/` into `maestro/ci-tools/` (ignored by Git) for each run |
+| `native-e2e [--ios] [--build <dir>] [--seed <script>] [--clean-status-bar] [flow]` | The Maestro flows in `maestro/` against the debug build in `<dir>` (from `native-build`), or one it builds, and the app's emulators, seeded by `scripts/seed-emulators.mjs` or `<script>` run with `SEED_STRICT=1` (a seed that skips a step it could not do must fail when that is set), on the one booted Android device or an iPhone simulator (`IOS_SIMULATOR` names the model, by default `iPhone 18 Pro`; `iPhone 18 Pro Max` for store screenshots; on Linux, x86Sim's running phone); `--clean-status-bar` shows 9:41 with full signal and battery, for store screenshots, and puts the status bar back after; screenshots, Maestro's report and the logs in `shots/native/`, `resources.log` among them: memory, swap, disk, load and the largest processes every 20 s, also printed to the job's log in CI, where a runner shut down for running out of memory cannot lose it. A flow that fails runs once more on its own, with the flows a run that ended early never reached; one that passes then is named flaky (`shots/native/flaky.txt`, and a warning on the GitHub job), and the run passes. The second try's report and screens are in `report-retry.xml` and `retry/`. A `--build` inside `shots/native/`, which each run clears, is refused. Copies the flows' shared steps from ci-tools' `maestro/` into `maestro/ci-tools/` (ignored by Git) for each run |
 | `install-maestro` | Maestro at a checksum-pinned version; prints its bin directory |
 | `ios-boot` | Start booting the iPhone simulator `native-build` and `native-e2e` use, and return at once: the Native workflow's first iOS step, so the eleven minutes a new simulator keeps a CI Mac busy pass under the setup |
-| `iphone-linux doctor\|start\|stop\|app\|tap\|dismiss-toasts\|open` | The debug app on an iPhone simulator on Linux (x86Sim) ("An iPhone on Linux" below); never beside an Android emulator or another iPhone ("This machine" below) |
+| `iphone-linux doctor\|start\|stop\|app\|build\|flows\|as-new\|sound\|tap\|dismiss-toasts\|open` | The debug app on an iPhone simulator on Linux (x86Sim) ("An iPhone on Linux" below); never beside an Android emulator or another iPhone ("This machine" below) |
 | `native-build android\|ios <dir> [--fresh]` | The debug app the flows install: `<dir>/app-debug.apk` for the Android emulator, or `<dir>/<App>.app` for an iOS simulator (Xcode on macOS, x86Sim on Linux). Off CI it keeps the last three builds per app and platform under their native fingerprint (`~/.cache/sabeel-ci/native-builds`) and reuses one instead of building, unless `--fresh`; only on CI does it stop the Gradle daemon, which locally would stop every checkout's |
 
 ### Push
@@ -476,8 +476,9 @@ Native or built here,
 against Metro and the app's emulators there, through
 [x86Sim](https://github.com/x86sim) (Apple's iOS runtime on x86-64,
 translated, on the CPU). It is for seeing and driving a change on an iPhone
-while it is written; the iPhone flows that Native runs on main stay the
-release gate. `iphone-linux` holds this machine's rules and the steps that
+while it is written, and for running the app's Maestro flows on one before a
+push (`iphone-linux flows`); the flows Native runs on main, on Apple's own
+simulator, stay the release gate. `iphone-linux` holds this machine's rules and the steps that
 failed quietly; everything else is x86sim's own commands.
 
 | Command | What it does |
@@ -487,12 +488,37 @@ failed quietly; everything else is x86sim's own commands.
 | `iphone-linux stop` | Stops the phone |
 | `iphone-linux app [--sha <commit>] [--dir <dir>]` | Downloads `native-ios-app-<commit>` (HEAD unless given) and installs it on the running phone |
 | `iphone-linux build [--fresh]` | Builds the debug app on this machine (`native-build ios`, below) and installs it on the running phone; a build of the same native inputs is reused unless `--fresh` |
+| `iphone-linux flows [options] [flow]` | The app's Maestro flows on the phone, booted if it is off: `native-e2e --ios` with its options ("The flows here" below) |
+| `iphone-linux as-new` | The installed app back as first installed: signed out, nothing kept. For after a re-seed, which empties the Auth emulator: an app still signed in as an account that is gone waits on a spinner |
+| `iphone-linux sound [<seconds>]` | Whether the phone plays anything a person would hear, and how loud, from x86Sim's tap on its speaker; exits 1 on silence. Nothing comes out of this machine's speakers |
 | `iphone-linux tap <text> [--then <text>]` | Taps the first element matching the text; refuses a disabled one, saying what is there; with `--then`, waits for what the tap should show and taps once more if it does not |
 | `iphone-linux dismiss-toasts` | Closes React Native's LogBox toasts, which cover the tab bar and the bottom buttons |
 | `iphone-linux open <url> --ready <text>` | Opens a URL or deep link once the text is on screen: one sent while the JavaScript loads is dropped without a word |
 
 The phone is `sabeel` (`SABEEL_IPHONE` names another), one for every app, as
-`tb_emu` is.
+`tb_emu` is. `start` has it draw at 2x with Reduce Motion on, the same layout
+as an iPhone's 3x; `SABEEL_IPHONE_FIDELITY=high` boots it at 3x with every
+animation, for a screenshot to show or an animation to judge.
+
+**The flows here.** `iphone-linux flows` runs `maestro/*.yaml`, unchanged,
+with Maestro's own iPhone driver, which is a UI test x86Sim can run. Maestro
+reaches a simulator through a few Mac commands (`xcrun simctl`, `xcodebuild
+test-without-building`, `applesimutils`, `plutil`); `scripts/lib/x86sim/` has
+a stand-in for each it calls, first on PATH for that run alone. LMS's two
+flows took 10 to 13 min here, 12 to 16 with the phone's boot, the emulators,
+the seed and Metro, against 43 for the Mac job; a scroll takes about twice as long as there,
+so a step's timeout needs that room. What the stand-ins do beyond passing a
+command on:
+
+- The phone's process numbers are left out of `launchctl list`: they are not
+  this machine's, and Maestro ends its driver with `kill <number>`.
+- A running app's permissions are left alone: x86Sim ends the app when one
+  changes, so `launchApp` with `stopApp: false` restarted it.
+- Stopping the driver stops it on the phone too, where it would go on
+  answering the next run.
+
+A new Maestro version may call another command: a stand-in refuses one it
+does not know, by name, and Maestro's log for the flow says so.
 
 **The machine.** x86-64 Linux, 8 or more cores, 16 GB, about 45 GB of disk
 (x86Sim's data 31 GB, Apple's iOS runtime 8 GB, caches), and sudo once for
@@ -595,6 +621,15 @@ sabeel`; `x86sim mcp` serves the same to an agent as MCP tools):
 
 - No camera. An app that presents the camera without checking availability
   aborts on the simulator, as it does on Apple's.
+- `snapshot` shows no id for a `Text` with a `testID`, though Maestro finds it
+  by that id: match it by its words, and do not change a flow for it.
+- x86Sim mounts under `/tmp` alone (Ubuntu's AppArmor), so with another
+  `TMPDIR` every `x86sim` command ends in `fusermount: mount failed:
+  Permission denied`. The commands here set it; one typed by hand needs it
+  unset.
+- Ubuntu's `/tmp` is memory, and one user may fill 80% of it, which `df` does
+  not show. A suite that meets the limit fails with `UNKNOWN: unknown error,
+  write`; `doctor` warns below 1 GB.
 - Use `type --into <field>`: plain `type` writes wherever the focus is.
 - The Metro log has the JavaScript side of a crash; `x86sim logs <bundle
   id>` the native side.

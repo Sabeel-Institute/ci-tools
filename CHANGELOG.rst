@@ -4,6 +4,15 @@ Changelog
 Unreleased
 ----------
 
+- ``sabeel-ci iphone-linux flows`` runs an app's Maestro flows, unchanged, on
+  the iPhone simulator on Linux: ``native-e2e --ios`` works there through
+  stand-ins for the Mac commands Maestro calls (``scripts/lib/x86sim/``).
+  ``iphone-linux as-new`` puts the installed app back as first installed,
+  and ``iphone-linux sound`` tells whether the phone plays something a
+  person would hear. ``doctor`` reports the room left in ``/tmp``, and every
+  command works whatever ``TMPDIR`` says. ``start`` draws at 2x with Reduce
+  Motion on; ``SABEEL_IPHONE_FIDELITY=high`` keeps 3x.
+
 - The iOS workflow's ``check`` option has App Store Connect validate a
   signed build of main and uploads nothing: the path to TestFlight is proved
   without a release tag. The build carries the next patch version

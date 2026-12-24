@@ -49,6 +49,10 @@ describe('the native flows', () => {
     expect(runner).toMatch(/ci-functions\.mjs" warm [^\n]*\\\n\s+\|\| \{ echo "native-e2e: the emulated functions did not all start/);
   });
 
+  it("leave the workers unstarted beside x86Sim's phone, which shares the machine's memory", () => {
+    expect(runner).toContain('if [ "$PLATFORM-$(uname)" != ios-Linux ]; then\n  node "$CI_TOOLS/scripts/ci-functions.mjs" warm');
+  });
+
   it('run on every main push, never a tag, all of them, and keep what they saw', () => {
     // A release tag's commit ran on main already.
     expect(workflow).toMatch(/push:\n {4}branches: \[main\]\n {2}pull_request:/);

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Maestro's `simctl listapps | plutil -convert json - -o -`: the stand-in
+# xcrun beside this gives JSON already, keyed as Maestro reads it.
+exec node -e '
+  const { apps } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+  process.stdout.write(JSON.stringify(apps));'

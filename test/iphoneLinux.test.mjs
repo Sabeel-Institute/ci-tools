@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -164,6 +165,27 @@ describe('iphone-linux doctor', () => {
   });
 });
 
+describe("iphone-linux doctor's /tmp", () => {
+  const doctor = (mounts, df) => {
+    const p = phone();
+    writeFileSync(join(p.home, 'mounts'), mounts);
+    writeFileSync(join(p.home, '.local/bin/df'), `#!/bin/sh\necho head\necho "tmpfs ${df}"\n`, { mode: 0o755 });
+    p.env.MOUNTS = join(p.home, 'mounts');
+    return p.run('doctor');
+  };
+  const quota = 'tmpfs /tmp tmpfs rw,nosuid,nodev,size=8000000k,usrquota 0 0\n';
+
+  it("warns when this user's share of it is nearly used, though df shows room", () => {
+    const result = doctor(quota, '8000 6300 1700 79% /tmp');
+    expect(result.status).toBe(0);
+    expect(result.text).toContain('warn: /tmp has 100 MB left for this user');
+  });
+
+  it('counts all of it where no share is set', () => {
+    expect(doctor('/dev/sda1 / ext4 rw 0 0\n', '8000 6300 1700 79% /').text).toContain('ok    /tmp has 1700 MB left');
+  });
+});
+
 describe('iphone-linux start and stop', () => {
   it('leaves a running phone alone', () => {
     const p = phone();
@@ -176,6 +198,25 @@ describe('iphone-linux start and stop', () => {
     expect(p.run('start').status).toBe(0);
     expect(p.calls()).toContain('start p');
     expect(p.calls()).toContain('--phone p wait home 300');
+  });
+
+  it('draws fast from that boot on, or in full when asked', () => {
+    const p = phone({ limits: limits([]) });
+    p.run('start');
+    expect(p.calls().indexOf('--phone p fidelity fast')).toBeGreaterThan(-1);
+    expect(p.calls().indexOf('--phone p fidelity fast')).toBeLessThan(p.calls().indexOf('start p'));
+    const full = phone({ limits: limits([]) });
+    full.env.SABEEL_IPHONE_FIDELITY = 'high';
+    full.run('start');
+    expect(full.calls()).toContain('--phone p fidelity high');
+  });
+
+  it("gives x86sim the one TMPDIR it can mount in, whatever the caller's", () => {
+    const p = phone({ limits: limits([]) });
+    writeFileSync(join(p.home, '.local/bin/x86sim'), `#!/bin/sh\necho "$TMPDIR" >> "${p.home}/tmpdirs"\n[ "$1" = limits ] && echo '${limits([])}'\nexit 0\n`, { mode: 0o755 });
+    p.env.TMPDIR = '/var/tmp';
+    p.run('start');
+    expect(new Set(readFileSync(join(p.home, 'tmpdirs'), 'utf8').trim().split('\n'))).toEqual(new Set(['/tmp']));
   });
 
   it('counts a phone still booting as running', () => {
@@ -378,5 +419,102 @@ describe('iphone-linux usage', () => {
     expect(result.status).toBe(2);
     expect(result.text).toContain('iphone-linux doctor');
     expect(result.text).toContain('iphone-linux stop');
+  });
+});
+
+describe('iphone-linux flows', () => {
+  const flows = (files, ...args) => {
+    const p = phone(files);
+    mkdirSync(join(p.home, 'tools/scripts'), { recursive: true });
+    writeFileSync(join(p.home, 'tools/scripts/native-e2e.sh'), `echo "native-e2e $*" >> "${p.state}/calls.log"\n`);
+    p.env.CI_TOOLS = join(p.home, 'tools');
+    return { ...p, result: p.run('flows', ...args) };
+  };
+
+  it("runs the app's own flows on a phone that is up", () => {
+    const { calls, result } = flows({}, 'maestro/staff.yaml');
+    expect(result.status).toBe(0);
+    expect(calls()).toContain('native-e2e --ios maestro/staff.yaml');
+    expect(calls()).not.toContain('start p');
+  });
+
+  it('boots one that is off, under the same rules as start', () => {
+    expect(flows({ limits: limits([]) }).calls().slice(-1)).toEqual(['native-e2e --ios']);
+    const beside = flows({ limits: limits([]), ps: android });
+    expect(beside.result.status).toBe(1);
+    expect(beside.calls().filter((c) => c.startsWith('native-e2e') || c === 'start p')).toEqual([]);
+  });
+});
+
+describe('iphone-linux as-new', () => {
+  it('puts back the build that was installed, not another', () => {
+    const p = phone();
+    mkdirSync(join(p.home, 'app'));
+    writeFileSync(join(p.home, 'app/app.json'), JSON.stringify({ expo: { ios: { bundleIdentifier: 'org.example' } } }));
+    const installed = join(p.home, 'Example.app');
+    mkdirSync(installed);
+    writeFileSync(join(installed, 'binary'), 'the build');
+    writeFileSync(join(p.home, '.local/bin/x86sim'), `#!/usr/bin/env bash
+echo "$*" >> "${p.state}/calls.log"
+[ "$1" = --phone ] && shift 2
+case $1 in
+  limits) echo '${limits()}' ;;
+  get_app_container) echo "${installed}" ;;
+  uninstall) rm -rf "${installed}" ;;
+  install) cat "$2/binary" > "${p.state}/put-back" ;;
+esac
+`, { mode: 0o755 });
+    expect(p.run('as-new').status).toBe(0);
+    expect(p.calls().filter((c) => /install/.test(c)).map((c) => c.split(' ').slice(2, 3)[0])).toEqual(['uninstall', 'install']);
+    expect(readFileSync(join(p.state, 'put-back'), 'utf8')).toBe('the build');
+  });
+});
+
+describe('iphone-linux sound', () => {
+  // x86Sim's tap: a format frame, then samples, for as long as it is connected.
+  const listen = async (level) => {
+    const p = phone();
+    writeFileSync(join(p.home, '.local/bin/x86sim'), `#!/bin/sh\nif [ "$1" = limits ]; then echo '${limits()}'; else echo "${p.home}/device-a64-p"; fi\n`, { mode: 0o755 });
+    mkdirSync(join(p.home, 'run-a64-p'));
+    const frame = (type, payload) => {
+      const head = Buffer.alloc(9);
+      head[0] = type;
+      head.writeUInt32LE(2, 1);
+      head.writeUInt32LE(payload.length, 5);
+      return Buffer.concat([head, payload]);
+    };
+    const format = Buffer.alloc(8);
+    format.writeUInt32LE(48000, 0);
+    format.writeUInt32LE(2, 4);
+    const samples = Buffer.alloc(4096);
+    for (let at = 0; at < samples.length; at += 4) samples.writeFloatLE(at % 8 ? level : -level, at);
+    const server = createServer((socket) => {
+      socket.on('error', () => {});
+      if (level === null) return;
+      const bytes = Buffer.concat([frame(1, format), ...Array(20).fill(frame(2, samples))]);
+      // Split inside a header and inside a payload, as a stream arrives.
+      socket.write(bytes.subarray(0, 5));
+      setTimeout(() => socket.write(bytes.subarray(5, 700)), 20);
+      setTimeout(() => socket.write(bytes.subarray(700)), 40);
+    });
+    await new Promise((done) => server.listen(join(p.home, 'run-a64-p/simaudio-tap.sock'), done));
+    const child = spawn('bash', [script, 'sound', '1'], { env: p.env, cwd: p.home });
+    let text = '';
+    child.stdout.on('data', (data) => (text += data));
+    child.stderr.on('data', (data) => (text += data));
+    const status = await new Promise((done) => child.on('close', done));
+    server.close();
+    return { status, text };
+  };
+
+  it('passes on something a person would hear, with its level', async () => {
+    const result = await listen(0.1);
+    expect(result.text).toContain('sound: -20 dB');
+    expect(result.status).toBe(0);
+  });
+
+  it('fails on silence, whether the app plays it or plays nothing', async () => {
+    expect(await listen(0)).toMatchObject({ status: 1, text: expect.stringContaining('the app plays silence') });
+    expect(await listen(null)).toMatchObject({ status: 1, text: expect.stringContaining('nothing plays') });
   });
 });
