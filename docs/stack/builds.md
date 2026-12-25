@@ -357,8 +357,8 @@ oldest phone.
 
 ## A Gradle daemon plus emulators looks exactly like a broken diff
 `expo run:android` leaves a Gradle daemon resident on roughly 3.7 GB. Start the
-Firebase emulators on top of that on a Linux box running **earlyoom** — whose
-default `--prefer` list includes `java` and `gradle` — and the OOM killer takes a
+Firebase emulators on top of that on a Linux box running **earlyoom** with
+`java` and `gradle` in its `--prefer` list, and the OOM killer takes a
 JVM. The one it takes is usually the Firestore emulator, mid-suite.
 
 The reason this costs hours is that the symptom does not resemble memory
