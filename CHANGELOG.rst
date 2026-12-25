@@ -4,6 +4,10 @@ Changelog
 Unreleased
 ----------
 
+- The CI emulator closes an "isn't responding" dialog its own boot raised:
+  ``hide_error_dialogs`` stops new ones and leaves one already up, over the
+  app under test.
+
 - The apps' shared guides are in the package: ``docs/stack/`` (the traps of
   Expo, react-native-web and Firebase, one file per topic) and
   ``docs/stores/`` (the App Store and Google Play), indexed by
