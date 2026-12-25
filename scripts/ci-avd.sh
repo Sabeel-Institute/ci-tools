@@ -67,7 +67,9 @@ for setting in window_animation_scale transition_animation_scale animator_durati
 done
 # A runner's emulator is slow enough that the system's own apps (the launcher)
 # raise "isn't responding" dialogs over the app under test. Hide them; the
-# checks read crashes from the device log, never from a dialog.
+# checks read crashes from the device log, never from a dialog. The option
+# leaves one already up, which the boot itself raises, so that is closed.
 adb shell settings put global hide_error_dialogs 1
+adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null
 adb shell input keyevent 82
 echo "Emulator booted: $(adb shell getprop ro.build.version.release | tr -d '\r'), $(adb shell wm size | tr -d '\r')"
