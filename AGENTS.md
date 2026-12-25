@@ -1,8 +1,9 @@
 # ci-tools: working rules
 
 Shared CI, release and device-test tooling for `Sabeel-Institute/lms`,
-`sabeel-institute-kanban` and `sabeel-institute-time-tracker`. Usage is in
-`README.md`.
+`sabeel-institute-kanban` and `sabeel-institute-time-tracker`, and the guides
+the three share: the stack's traps and the stores (`docs/README.md`). Usage is
+in `README.md`.
 
 **This repository is PUBLIC**, like the three apps. No secrets, no real names,
 no data. Identifiers already public in the apps (bundle ids, project ids) are
@@ -121,6 +122,14 @@ fine.
   `render-manual.sh`, and `lib/films/tts.py` and `asr_check.py` by
   `films`, all with `uv run --script` (their dependencies are pinned
   inline, PEP 723). Nothing before `npm ci` runs them.
+
+- **The guides are for an app's agent, which reads one file at a time.**
+  `docs/README.md` says which and when, and how to add an entry; a file stays
+  under 25 KB, and every one is listed there (`agents.test.mjs`). They reach an
+  app when its pin moves.
+- **Every repository's instructions are one short `AGENTS.md`** and no
+  `CLAUDE.md`, this one's too (`lib/agents.mjs` says why, `check-app` holds the
+  apps to it).
 
 ## Tests
 

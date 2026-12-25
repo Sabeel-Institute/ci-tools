@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { agentsProblems } from '../lib/agents.mjs';
 import { config } from '../lib/config.mjs';
 import { versionProblems } from '../lib/version.mjs';
 import { BUILD_INFO } from './build-info.mjs';
@@ -450,6 +451,7 @@ export function problems(root = '.') {
     }
   };
   attempt(() => (config(root), []));
+  attempt(() => agentsProblems(root));
   attempt(() => drift(root));
   attempt(() => portProblems(root));
   const ignored = (path) => {

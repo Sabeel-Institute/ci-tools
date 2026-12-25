@@ -4,6 +4,15 @@ Changelog
 Unreleased
 ----------
 
+- The apps' shared guides are in the package: ``docs/stack/`` (the traps of
+  Expo, react-native-web and Firebase, one file per topic) and
+  ``docs/stores/`` (the App Store and Google Play), indexed by
+  ``docs/README.md``, with their scripts in ``tools/``. They replace the
+  ``expo-firebase-stack`` and ``sabeel-app-stores`` skills.
+
+- ``check-app`` holds an app to one short ``AGENTS.md`` (at most 200 lines and
+  25,000 bytes) whose pointers lead somewhere, and to no ``CLAUDE.md``.
+
 - ``sabeel-ci iphone-linux flows`` runs an app's Maestro flows, unchanged, on
   the iPhone simulator on Linux: ``native-e2e --ios`` works there through
   stand-ins for the Mac commands Maestro calls (``scripts/lib/x86sim/``).
