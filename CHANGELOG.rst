@@ -4,6 +4,13 @@ Changelog
 Unreleased
 ----------
 
+- ``check-release`` and ``native-e2e`` use an emulator and nothing else. adb
+  also lists real phones and tablets, over Wi-Fi without anyone plugging one
+  in, and ``check-release`` begins by uninstalling the app.
+
+- A virtual machine that is no Android emulator no longer counts as the one
+  phone this machine may run.
+
 - The CI emulator closes an "isn't responding" dialog its own boot raised:
   ``hide_error_dialogs`` stops new ones and leaves one already up, over the
   app under test.

@@ -22,7 +22,8 @@
 
 heavy() {
   ps -eo pid=,comm=,args= | awk '
-    $2 ~ /^qemu-system/ {
+    # -avd is what makes it a phone: other work here runs virtual machines too.
+    $2 ~ /^qemu-system/ && / -avd / {
       avd = "?"; mode = "rw"
       for (i = 3; i <= NF; i++) { if ($i == "-avd" && i < NF) avd = $(i + 1); if ($i == "-read-only") mode = "ro" }
       print "android", $1, avd, mode; next

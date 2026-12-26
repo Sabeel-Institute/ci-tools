@@ -157,11 +157,13 @@ wait_for_quiet() {
 
 if [ "$PLATFORM" = android ]; then
   APP_ID=$(node --input-type=module -e "import { debugAppId } from '$CI_TOOLS/scripts/lib/android-app.mjs'; process.stdout.write(debugAppId())")
-  devices=$(adb devices | sed -n 's/\tdevice$//p')
+  # An emulator, never a real phone or tablet adb has found over Wi-Fi.
+  devices=$(adb devices | sed -n 's/^\(emulator-[0-9]*\)\tdevice$/\1/p')
   if [ "$(printf '%s\n' "$devices" | grep -c .)" -ne 1 ]; then
-    echo "native-e2e: needs exactly one booted Android device; found: ${devices:-none}" >&2
+    echo "native-e2e: needs exactly one booted Android emulator; found: ${devices:-none}" >&2
     exit 1
   fi
+  export ANDROID_SERIAL=$devices
 else
   APP_ID=$(node -p "require('./app/app.json').expo.ios.bundleIdentifier")
   if [ "$(uname)" = Linux ]; then
