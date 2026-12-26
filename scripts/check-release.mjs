@@ -108,7 +108,13 @@ function universalApk(aab, out) {
   return apk;
 }
 
-const attached = () => adb('devices').split('\n').slice(1).filter((line) => /\tdevice$/.test(line));
+/**
+ * The emulators attached, by serial. Never a real phone or tablet, which adb
+ * also lists, over Wi-Fi without anyone plugging it in: this check begins by
+ * uninstalling the app, with whatever its owner has not yet sent.
+ */
+export const emulators = (listing) => listing.split('\n').map((line) => /^(emulator-\d+)\tdevice$/.exec(line.trimEnd())?.[1]).filter(Boolean);
+const attached = () => emulators(adb('devices'));
 
 /**
  * Boot this machine's AVD with `sabeel-ci emulator headless`, its output in
@@ -146,7 +152,9 @@ async function device(out) {
     await bootAvd(join(out, 'emulator.log'));
   }
   const devices = attached();
-  if (devices.length !== 1) throw new Error(`Expected one device, found ${devices.length}: detach the others`);
+  if (devices.length !== 1) throw new Error(`Expected one emulator, found ${devices.length}: stop the others`);
+  // Every adb command from here goes to it, whatever else is attached.
+  [process.env.ANDROID_SERIAL] = devices;
   for (let i = 0; i < 120 && adb('shell', 'getprop', 'sys.boot_completed').trim() !== '1'; i += 1) await sleep(3000);
   for (const setting of ['window_animation_scale', 'transition_animation_scale', 'animator_duration_scale']) {
     adb('shell', 'settings', 'put', 'global', setting, '0');

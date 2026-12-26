@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { bootAvd, buildLabel, crashLines, devRowShown, labelProblem, screenTexts, texts } from '../scripts/check-release.mjs';
+import { bootAvd, buildLabel, crashLines, devRowShown, emulators, labelProblem, screenTexts, texts } from '../scripts/check-release.mjs';
 import { renderAll } from '../scripts/workflows.mjs';
 import full from './fixtures/full.json' with { type: 'json' };
 
@@ -10,6 +10,12 @@ const workflow = renderAll(full).get('android.yml');
 const sha = 'f66ae31c8d1fb8099fa9e351cc925dca631ace2d';
 
 describe('the release build check', () => {
+  it('sees emulators only: it uninstalls the app, and adb finds real tablets over Wi-Fi', () => {
+    const tablet = 'adb-R0000000000-AbCdEf._adb-tls-connect._tcp\tdevice';
+    expect(emulators(`List of devices attached\n${tablet}\nR5CT0000000\tdevice\n`)).toEqual([]);
+    expect(emulators(`List of devices attached\n${tablet}\nemulator-5554\tdevice\r\nemulator-5556\toffline\n`)).toEqual(['emulator-5554']);
+  });
+
   it('reads the build label from the sign-in screen', () => {
     expect(buildLabel(['Sign in with Google', 'v0.2.1 · f66ae31'])).toEqual({ version: '0.2.1', commit: 'f66ae31', dirty: false });
     expect(buildLabel(['v0.29.1 · ba63147+'])).toEqual({ version: '0.29.1', commit: 'ba63147', dirty: true });

@@ -69,6 +69,12 @@ describe('heavy.sh', () => {
     expect(m.heavy().stdout).toBe('android 7 tb_emu rw\nandroid 9 tb_emu ro\n');
   });
 
+  it('ignores a virtual machine that is no phone', () => {
+    const vm = '8 qemu-system-x86 qemu-system-x86_64 -enable-kvm -m 1024 -display none -drive file=disk.qcow2,if=virtio\n';
+    expect(machine({ ps: vm }).heavy('--describe').stdout).not.toMatch(/Android/);
+    expect(machine({ ps: vm + qemu(7, '-avd', 'tb_emu') }).heavy('--describe').stdout).toMatch(/Android/);
+  });
+
   it('ignores earlyoom, whose command line names qemu, java and node', () => {
     expect(machine().heavy().stdout).toBe('');
   });
