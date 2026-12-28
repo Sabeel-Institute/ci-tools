@@ -6,7 +6,13 @@ Unreleased
 
 - ``check-release`` and ``native-e2e`` use an emulator and nothing else. adb
   also lists real phones and tablets, over Wi-Fi without anyone plugging one
-  in, and ``check-release`` begins by uninstalling the app.
+  in, and ``check-release`` begins by uninstalling the app. ``native-e2e``
+  names the emulator to Maestro as well, which finds devices by itself, and
+  ``tools/avd-ui.py`` reads and taps an emulator only.
+
+- ``run-android`` is ``expo run:android`` on the emulator: Expo alone installs
+  on the first device adb lists. ``check-app`` refuses an app script that
+  calls ``expo run:android`` itself.
 
 - A virtual machine that is no Android emulator no longer counts as the one
   phone this machine may run.

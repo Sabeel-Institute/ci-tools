@@ -580,6 +580,16 @@ describe('check-app', () => {
     ]);
   });
 
+  it('reports a script that lets Expo choose the Android device', () => {
+    const { root, put } = app();
+    put('app/package.json', { scripts: { android: 'sabeel-ci preflight-metro && sabeel-ci run-android' } });
+    expect(problems(root)).toEqual([]);
+    put('app/package.json', { scripts: { android: 'sabeel-ci preflight-metro && expo run:android' } });
+    expect(problems(root)).toEqual([
+      "app/package.json's android runs expo run:android, which installs on the first device adb lists, a tablet on the Wi-Fi included: use sabeel-ci run-android",
+    ]);
+  });
+
   it('reports an app whose own Dependabot updates the rendered workflows', () => {
     const { root, put } = app();
     expect(problems(root)).toEqual([]);

@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { bootAvd, buildLabel, crashLines, devRowShown, emulators, labelProblem, screenTexts, texts } from '../scripts/check-release.mjs';
+import { bootAvd, buildLabel, crashLines, devRowShown, labelProblem, screenTexts, texts } from '../scripts/check-release.mjs';
+import { emulators } from '../scripts/lib/emulator-only.mjs';
 import { renderAll } from '../scripts/workflows.mjs';
 import full from './fixtures/full.json' with { type: 'json' };
 

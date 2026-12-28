@@ -3,6 +3,24 @@
 Almost every "test it on a phone" step runs on the emulator, at conditions a
 person cannot easily produce. Reach for these before asking anyone.
 
+
+## Only ever the emulator
+
+adb lists every device it can reach, and it finds paired phones and tablets
+over Wi-Fi with nothing plugged in. They are somebody's own: never install,
+uninstall, tap or read one. The tools here take `emulator-*` serials and
+nothing else (`native-e2e`, `check-release`, `run-android`, `emulator shot`,
+`tools/avd-ui.py`). By hand:
+
+- Name it: `adb -s emulator-5554 …`, or `export ANDROID_SERIAL=emulator-5554`
+  first. Plain `adb` refuses to choose between two, and quietly uses a tablet
+  that is the only one there.
+- Maestro and Expo ignore `ANDROID_SERIAL` and find devices by themselves:
+  `maestro --device emulator-5554 …`, and `sabeel-ci run-android`, never
+  `expo run:android`.
+- A real device in the list is no reason to disconnect it, or to work around
+  it with a second adb server.
+
 ## The native screenshot is of a different app entirely
 You "verified on native": launched the app, screenshotted, it looked right — but
 it was a *sibling app* on the same emulator, fully rendered, counterfeiting

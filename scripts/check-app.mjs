@@ -454,6 +454,10 @@ export function problems(root = '.') {
   attempt(() => agentsProblems(root));
   attempt(() => drift(root));
   attempt(() => portProblems(root));
+  attempt(() => ['package.json', 'app/package.json']
+    .flatMap((file) => Object.entries(JSON.parse(readIf(root, file) ?? '{}').scripts ?? {})
+      .filter(([, command]) => /\bexpo run:android\b/.test(command))
+      .map(([name]) => `${file}'s ${name} runs expo run:android, which installs on the first device adb lists, a tablet on the Wi-Fi included: use sabeel-ci run-android`)));
   const ignored = (path) => {
     try {
       execFileSync('git', ['check-ignore', '--quiet', '--no-index', path], { cwd: root, stdio: 'ignore' });

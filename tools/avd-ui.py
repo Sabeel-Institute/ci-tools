@@ -21,10 +21,25 @@ import sys
 
 ADB = os.environ.get("ADB") or shutil.which("adb") or "adb"
 DUMP = "/sdcard/avd-ui.xml"
+SERIAL = ""
+
+
+def emulator() -> str:
+    """The one emulator running, or the one ANDROID_SERIAL names; never a real device."""
+    listed = subprocess.run([ADB, "devices"], capture_output=True, text=True).stdout
+    found = re.findall(r"^(emulator-\d+)\tdevice\s*$", listed, re.M)
+    named = os.environ.get("ANDROID_SERIAL")
+    if named in found:
+        return named
+    if named or len(found) != 1:
+        print(f"needs one emulator, never a real device; ANDROID_SERIAL is {named or 'unset'}, "
+              f"running: {', '.join(found) or 'none'}", file=sys.stderr)
+        sys.exit(3)
+    return found[0]
 
 
 def adb(*args: str) -> str:
-    done = subprocess.run([ADB, *args], capture_output=True, text=True)
+    done = subprocess.run([ADB, "-s", SERIAL, *args], capture_output=True, text=True)
     return done.stdout + done.stderr
 
 
@@ -52,6 +67,8 @@ def main() -> int:
         print(__doc__, file=sys.stderr)
         return 2
     cmd = sys.argv[1]
+    global SERIAL
+    SERIAL = emulator()
     xml = screen()
     if cmd == "texts":
         print("\n".join(t for t in re.findall(r'(?:text|content-desc)="([^"]+)"', xml)))
