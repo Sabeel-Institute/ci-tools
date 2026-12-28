@@ -4,6 +4,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, write
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { emulators } from './lib/emulator-only.mjs';
 
 /**
  * Does the release build start, and is it the build it claims to be? Run on the
@@ -19,7 +20,7 @@ import { fileURLToPath } from 'node:url';
  * shows it points at the emulators), and the device log must hold no crash or
  * ANR for the app. Screens and logs land in --out; the result in result.json.
  *
- * Uses the one attached device. With none attached, outside CI, it boots this
+ * Uses the one emulator running, never a real device. With none running, outside CI, it boots this
  * machine's AVD with `sabeel-ci emulator headless`; in CI the workflow boots one
  * first.
  */
@@ -108,12 +109,6 @@ function universalApk(aab, out) {
   return apk;
 }
 
-/**
- * The emulators attached, by serial. Never a real phone or tablet, which adb
- * also lists, over Wi-Fi without anyone plugging it in: this check begins by
- * uninstalling the app, with whatever its owner has not yet sent.
- */
-export const emulators = (listing) => listing.split('\n').map((line) => /^(emulator-\d+)\tdevice$/.exec(line.trimEnd())?.[1]).filter(Boolean);
 const attached = () => emulators(adb('devices'));
 
 /**

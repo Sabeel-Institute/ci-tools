@@ -48,6 +48,7 @@ root, the directory holding `ci-tools.json`.
 | `deploy-notes <version> [--title]` | A release's notes, from the deploy log in `docs/PHASE_STATUS.md` |
 | `check-text-sources` | No tracked source file holds a control byte that makes tools treat it as binary |
 | `icons` | Write `app/src/icons/glyphmap.json` and `icons.ttf` from `names.json`: the Material Icons glyphs the app names, cut from the `@expo/vector-icons` it installs (see "Icons" below) |
+| `run-android [options]` | `expo run:android` on the one emulator running, never on a real device: Expo alone takes the first device adb lists, and adb lists a tablet it found over Wi-Fi. `check-app` refuses an app script that calls `expo run:android` itself |
 | `preflight-metro` | Refuse to start Metro while another project's Metro holds port 8081 |
 | `films <lines\|tts\|asr\|record\|publish>` | The app's narrated help films: the narration rendered and checked, each film recorded on a phone and a computer, and published to a Firebase Hosting site or a Cloudflare R2 bucket (see "Help films" below) |
 
@@ -701,7 +702,8 @@ for an app's own scripts. Each app's `package.json` runs them too:
 | `prepare` | `npm run build -w @sabeel/shared && sabeel-ci build-info`, so `app/src/build-info.ts` exists to compile against |
 | `web:export` (in `app/`) | `sabeel-ci build-web`, for pre-merge builds and Hosting's predeploy |
 | `build:aab` | `sabeel-ci build-aab` |
-| `start`, `android` (in `app/`) | `sabeel-ci build-info && sabeel-ci preflight-metro && expo …` |
+| `start` (in `app/`) | `sabeel-ci build-info && sabeel-ci preflight-metro && expo start` |
+| `android` (in `app/`) | `sabeel-ci build-info && sabeel-ci preflight-metro && sabeel-ci run-android` |
 
 Every web export is tree-shaken (Expo's `EXPO_UNSTABLE_TREE_SHAKING`, with
 its graph optimisation): without it Metro bundles every module an import

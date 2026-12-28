@@ -163,7 +163,10 @@ if [ "$PLATFORM" = android ]; then
     echo "native-e2e: needs exactly one booted Android emulator; found: ${devices:-none}" >&2
     exit 1
   fi
+  # adb reads ANDROID_SERIAL. Maestro does not: it finds devices by itself, a
+  # real tablet included, so it is told which (DEVICE, below).
   export ANDROID_SERIAL=$devices
+  DEVICE=$devices
 else
   APP_ID=$(node -p "require('./app/app.json').expo.ios.bundleIdentifier")
   if [ "$(uname)" = Linux ]; then
