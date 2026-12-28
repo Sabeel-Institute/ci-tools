@@ -80,6 +80,19 @@ slow-read log). For anything gated on a server read, wait explicitly:
 Match words only the loaded state has (a row still loading must not match),
 so the wait still fails when the data never comes.
 
+## A Maestro tap after a scroll does nothing on an iPhone
+
+`scrollUntilVisible` returns as soon as the element is found, while the page
+may still be gliding from its last swipe, and a tap on a moving iPhone page only
+stops it: Maestro reports the tap as done, and the next screen never comes. A
+fast machine finds the page at rest, so the flow fails only on a busy CI Mac,
+its second try there too. The sign is in `maestro.log`: the bounds it tapped at
+differ from where the element rests in the failure's screenshot.
+
+Put `waitForAnimationToEnd` between the scroll and the tap. `tap-until` alone is
+the wrong tool where the next screen has a control of the same name, such as
+*Back*: a tap that did land may be followed by a second one there.
+
 ## A Maestro tap on a toolbar button types a word instead
 Symptom: on Android, `tapOn: "Bold"` leaves the toolbar unchanged, the field
 gains the word `bold `, and the next "Bold is selected" wait fails. It may pass
