@@ -111,7 +111,7 @@ export function stampedCommit(scripts) {
 export async function verifyLive(origin, findBuild, { request = fetch, pause = setTimeout } = {}) {
   const get = async (path) => {
     const url = new URL(path, origin);
-    url.searchParams.set('sabeel_nightly', String(Date.now()));
+    url.searchParams.set('sabeel_live', String(Date.now()));
     const response = await request(url, { method: 'GET', redirect: 'error', credentials: 'omit',
       headers: { 'cache-control': 'no-cache' }, signal: AbortSignal.timeout(30000) });
     if (!response.ok) throw new Error(`GET ${path}: HTTP ${response.status}`);

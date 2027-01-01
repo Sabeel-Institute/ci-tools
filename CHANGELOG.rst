@@ -4,6 +4,16 @@ Changelog
 Unreleased
 ----------
 
+- One production check, every 6 hours (00:37, 06:37, 12:37 and 18:37 UTC),
+  to reduce function cost: each call to a callable is a cold start. The
+  Health workflow, which ran every half hour, now also makes Nightly's check
+  of the live web app and keeps its issue, labelled ``health`` instead of
+  ``nightly``; ``nightly-issue`` is ``health-issue``. An outage between
+  deploys can go unnoticed for up to 6 hours. The Nightly workflow is gone:
+  ``sabeel-ci workflows`` does not delete a rendered file, so an app removes
+  ``.github/workflows/nightly.yml`` as it takes this version, and
+  ``check-app`` fails until it does.
+
 - ``check-release`` and ``native-e2e`` use an emulator and nothing else. adb
   also lists real phones and tablets, over Wi-Fi without anyone plugging one
   in, and ``check-release`` begins by uninstalling the app. ``native-e2e``

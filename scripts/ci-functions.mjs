@@ -227,7 +227,7 @@ async function probeCallables(endpoints, url, options) {
  * starting with nothing deployed: on 2026-10-22 a Node 22 runtime update left
  * every function of all three apps unable to start for about 90 minutes, and
  * the first to notice was a person who could not sign in. Health runs this
- * every half hour so that a failed run, which GitHub emails, says so first.
+ * every 6 hours so that a failed run, which GitHub emails, says so first.
  */
 async function health() {
   const id = JSON.parse(readFileSync('.firebaserc', 'utf8')).projects?.default;

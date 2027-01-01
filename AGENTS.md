@@ -43,8 +43,10 @@ fine.
   states one, and `check-app` refuses an app where something does.
 - **Production is checked between deploys.** Google updates a running
   function's runtime with no deploy of ours, so the Health workflow calls
-  every callable every half hour (`ci-functions health`) and a failed run is
-  emailed. It reads nothing private and changes nothing.
+  every callable every 6 hours (`ci-functions health`) and checks that the
+  live web app is CI's build (`ci-hosting-smoke --live`). A failed run is
+  emailed and opens the `health` issue. It reads nothing private and changes
+  nothing in production.
 - **Releases go through pull requests.** `release` pushes only
   `release/v<version>` and opens its pull request; the owner merges it, and
   `release --ship`, run by the owner, creates the tag with the GitHub release.
