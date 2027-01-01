@@ -132,7 +132,7 @@ jobs:
           sabeel-ci ci-platform deploy-config
           sabeel-ci ci-hosting-smoke --preflight
       - run: npm install --global firebase-tools@^15
-      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77
         with:
           project_id: ${{ vars.FIREBASE_PROJECT_ID }}
           workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
