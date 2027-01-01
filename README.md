@@ -94,10 +94,10 @@ the pre-merge SDK check names it with the `npm install` that takes it.
 | `ci-platform <task>` | Signed release builds, through `build-aab` and `build-web`, and their provenance: `prepare-android`, `prepare-web`, `prepare-ios`, `asc-key`, `android`, `web` (with its source maps beside the site), `resolve-build`, `resolve-android-build`, `sourcemaps` (Deploy Web's upload to Sentry), `deploy-config`, `validate-auth` |
 | `ci-play verify\|release` | Check a downloaded Play bundle, then check Play access or publish to internal testing through `publish-play` |
 | `ci-hosting-smoke [--preflight]` | Read-only checks of a Hosting release, before and after publishing |
-| `ci-hosting-smoke --live` | The live web app, between deploys: it must serve, byte for byte, the Web workflow's build of the commit its scripts are stamped with (the Nightly workflow) |
-| `nightly-issue <check>=<outcome>…` | The Nightly workflow's one `nightly` issue: opened or commented on when a check did not pass, closed on a night that passes |
+| `ci-hosting-smoke --live` | The live web app, between deploys: it must serve, byte for byte, the Web workflow's build of the commit its scripts are stamped with (the Health workflow) |
+| `health-issue <check>=<outcome>…` | The Health workflow's one `health` issue: opened or commented on when a check did not pass, closed on a run that passes |
 | `ci-functions require-ci\|plan\|verify` | Guards around a Cloud Functions deploy; `plan` names a new public function, whose invoker is bound by hand |
-| `ci-functions health` | Every callable in production answers for itself; the Health workflow runs it every half hour |
+| `ci-functions health` | Every callable in production answers for itself; the Health workflow runs it every 6 hours |
 | `ci-functions warm` | Every callable on the local emulators, once, so each function's worker is up; `native-e2e` runs it after the seed, but not beside x86Sim's phone, whose memory the workers would take |
 | `ci-premerge <task>` | Pull-request builds with no secrets: `sdk`, `backend`, `prepare`, `bundles` (the production JavaScript of both phones, through Hermes), `android`, `ios` |
 | `docs-only` | Whether a pull request changes documentation alone, and whether it is a release's own ("Documentation-only pull requests" below) |
@@ -804,12 +804,9 @@ base-image updates move every revision onto each new runtime release, with no
 deploy and no revision of ours. A release that does not start leaves every
 function unable to start a new instance, and every call answers Google's HTML
 "500 Server Error", until Google fixes it. Nothing about a deploy shows that,
-so the Health workflow (`health.yml`) calls every callable with no arguments
-at :07 and :37 past each hour, as any client can, with no credentials. Each
-must answer for itself, with a result or one of its own JSON errors. A failed
-run fails the workflow, and GitHub emails a failed scheduled run to whoever
-last changed its schedule: the owner, whose account commits the rendered
-workflows.
+so the Health workflow calls every callable with no arguments, as any client
+can, with no credentials ("Production every 6 hours" below). Each must answer
+for itself, with a result or one of its own JSON errors.
 
 The code that serves each request is the Functions Framework, and each app's
 `functions/package.json` names it (`check-app` holds this), so Cloud Build
@@ -854,16 +851,25 @@ gcloud resource-manager org-policies delete iam.allowedPolicyMemberDomains --pro
 `gcloud org-policies` would need the Org Policy API enabled on the project;
 `gcloud resource-manager org-policies` does not.
 
-## Production every night
+## Production every 6 hours
 
-The Nightly workflow (`nightly.yml`) runs at 10:23 UTC. It checks that the
-live web app is, byte for byte, the Web workflow's build of the commit its
-scripts are stamped with, so a site published from anywhere but CI's build, or
-missing a file, is found (`ci-hosting-smoke --live`; the Web workflow keeps
-its builds 90 days for it), and that every callable answers
-(`ci-functions health`). A failure opens one issue labelled `nightly`, or
-comments on the open one, and fails the run; a night that passes closes it. It
-signs in to nothing. The push credentials are not part of it: asking FCM and
+The Health workflow (`health.yml`) runs at 00:37, 06:37, 12:37 and 18:37 UTC,
+and by hand. It makes two checks, each whatever the other finds:
+
+- every callable answers for itself (`ci-functions health`);
+- the live web app is, byte for byte, the Web workflow's build of the commit
+  its scripts are stamped with, so a site published from anywhere but CI's
+  build, or missing a file, is found (`ci-hosting-smoke --live`; the Web
+  workflow keeps its builds 90 days for it).
+
+A failure opens one issue labelled `health`, or comments on the open one, and
+fails the run; a run that passes closes it. GitHub emails a failed scheduled
+run to whoever last changed its schedule: the owner, whose account commits the
+rendered workflows. An outage that starts between runs can go unnoticed for up
+to 6 hours; each call to a callable is a cold start, so a shorter interval
+costs more function time.
+
+It signs in to nothing. The push credentials are not part of it: asking FCM and
 Apple needs production's sender identity and Apple's key in a scheduled job,
 which no environment grants, so `sabeel-ci check-push` asks them by hand.
 

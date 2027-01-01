@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { treeHashes } from '../scripts/ci-platform.mjs';
 import { stampedCommit, verifyLive } from '../scripts/ci-hosting-smoke.mjs';
-import { failures } from '../scripts/nightly-issue.mjs';
+import { failures } from '../scripts/health-issue.mjs';
 import { renderAll } from '../scripts/workflows.mjs';
 import full from './fixtures/full.json' with { type: 'json' };
 
@@ -23,7 +23,7 @@ const ORIGIN = 'https://demo-sabeel-test.web.app';
 
 /** CI's build of a commit, and a live site serving `served` (CI's files, unless changed). */
 function site(script, changes = {}) {
-  const artifact = temporary('nightly-build-');
+  const artifact = temporary('live-build-');
   const files = {
     'index.html': '<script src="/_expo/static/js/web/index-1.js" defer></script>',
     '_expo/static/js/web/index-1.js': script,
@@ -42,7 +42,7 @@ function site(script, changes = {}) {
   return { artifact, request, pause: async () => {} };
 }
 
-describe('the live web app, nightly', () => {
+describe('the live web app, between deploys', () => {
   it('reads the build commit as BUILD_INFO keeps it, or folded into the label', () => {
     expect(stampedCommit(['x', 'a={version:"0.2.1",commit:"abc1234"}'])).toEqual({ commit: 'abc1234', dirty: false });
     expect(stampedCommit(['const o=`v${n.version} \\xb7 f66ae31`'])).toEqual({ commit: 'f66ae31', dirty: false });
@@ -71,16 +71,16 @@ describe('the live web app, nightly', () => {
   });
 });
 
-/** nightly-issue with a gh that records its calls and has `open` as the open issue, if any. */
+/** health-issue with a gh that records its calls and has `open` as the open issue, if any. */
 function issue(args, open) {
-  const base = temporary('nightly-issue-');
+  const base = temporary('health-issue-');
   const log = join(base, 'gh.log');
   mkdirSync(join(base, 'bin'));
   writeFileSync(join(base, 'bin/gh'), `#!/usr/bin/env node
 require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)) + '\\n');
 if (process.argv[2] === 'issue' && process.argv[3] === 'list') console.log(JSON.stringify(${JSON.stringify(open ? [{ number: open }] : [])}));
 `, { mode: 0o755 });
-  const result = spawnSync(process.execPath, [resolve(import.meta.dirname, '../scripts/nightly-issue.mjs'), ...args], {
+  const result = spawnSync(process.execPath, [resolve(import.meta.dirname, '../scripts/health-issue.mjs'), ...args], {
     encoding: 'utf8', env: { ...process.env, PATH: join(base, 'bin') + ':' + process.env.PATH,
       GITHUB_REPOSITORY: 'Sabeel-Institute/test', GITHUB_RUN_ID: '77', GITHUB_SERVER_URL: 'https://github.com' },
   });
@@ -88,7 +88,7 @@ if (process.argv[2] === 'issue' && process.argv[3] === 'list') console.log(JSON.
   return { result, calls: calls.map((call) => call.slice(0, 3).join(' ')), all: calls };
 }
 
-describe('the nightly issue', () => {
+describe('the health issue', () => {
   it('counts every check that did not succeed, a step that never ran included', () => {
     expect(failures(['web=success', 'functions=success'])).toEqual([]);
     expect(failures(['web=failure', 'functions=skipped'])).toEqual([{ name: 'web', outcome: 'failure' }, { name: 'functions', outcome: 'skipped' }]);
@@ -98,7 +98,7 @@ describe('the nightly issue', () => {
   it('opens one labelled issue naming what failed, and fails the run', () => {
     const { result, calls, all } = issue(['web=failure', 'functions=success']);
     expect(result.status).toBe(1);
-    expect(calls).toEqual(['issue list --label', 'label create nightly', 'issue create --title']);
+    expect(calls).toEqual(['issue list --label', 'label create health', 'issue create --title']);
     const body = all[2][all[2].indexOf('--body') + 1];
     expect(body).toContain('- the live web app serves the build CI made: failed');
     expect(body).not.toContain('every callable');
@@ -111,20 +111,27 @@ describe('the nightly issue', () => {
     expect(calls).toEqual(['issue list --label', 'issue comment 12']);
   });
 
-  it('closes the open issue on a night that passes, and passes', () => {
+  it('closes the open issue on a run that passes, and passes', () => {
     expect(issue(['web=success', 'functions=success'], 12)).toMatchObject({ result: { status: 0 }, calls: ['issue list --label', 'issue close 12'] });
     expect(issue(['web=success', 'functions=success'])).toMatchObject({ result: { status: 0 }, calls: ['issue list --label'] });
   });
 });
 
-describe('the Nightly workflow', () => {
-  const workflow = renderAll(full).get('nightly.yml');
+describe('the Health workflow', () => {
+  const workflow = renderAll(full).get('health.yml');
 
-  it('runs both checks every night, whatever the first finds, and then the issue', () => {
-    expect(workflow).toMatch(/schedule:\n {4}- cron: "23 10 \* \* \*"/);
-    expect(workflow).toMatch(/id: web\n {8}continue-on-error: true[\s\S]*run: sabeel-ci ci-hosting-smoke --live/);
-    expect(workflow).toMatch(/id: functions\n {8}continue-on-error: true\n {8}run: sabeel-ci ci-functions health/);
-    expect(workflow).toMatch(/if: always\(\)[\s\S]*run: sabeel-ci nightly-issue "web=\$WEB" "functions=\$FUNCTIONS"/);
+  it('runs both checks every 6 hours and by hand, whatever the first finds, and then the issue', () => {
+    expect(workflow).toMatch(/schedule:\n {4}- cron: "37 \*\/6 \* \* \*"\n {2}workflow_dispatch:/);
+    expect(workflow).toMatch(/id: functions\n {8}continue-on-error: true\n {8}timeout-minutes: 15\n {8}run: sabeel-ci ci-functions health\n/);
+    expect(workflow).toMatch(/id: web\n {8}continue-on-error: true\n {8}timeout-minutes: 10\n {8}env:\n {10}GH_TOKEN: [^\n]*\n {8}run: sabeel-ci ci-hosting-smoke --live\n/);
+    expect(workflow).toMatch(/if: always\(\)\n[\s\S]*run: sabeel-ci health-issue "functions=\$FUNCTIONS" "web=\$WEB"\n$/);
+    expect(workflow.match(/continue-on-error/g)).toHaveLength(2);
+    expect(workflow).toMatch(/\n {4}timeout-minutes: 30\n/);
+  });
+
+  it('is the only scheduled check of production', () => {
+    const scheduled = [...renderAll(full)].filter(([, text]) => /ci-functions health|ci-hosting-smoke --live/.test(text));
+    expect(scheduled.map(([name]) => name)).toEqual(['health.yml']);
   });
 
   it('signs in to nothing: no secret, no cloud identity, no environment', () => {
