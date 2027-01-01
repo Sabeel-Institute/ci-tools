@@ -122,10 +122,11 @@ describe('the Health workflow', () => {
 
   it('runs both checks every 6 hours and by hand, whatever the first finds, and then the issue', () => {
     expect(workflow).toMatch(/schedule:\n {4}- cron: "37 \*\/6 \* \* \*"\n {2}workflow_dispatch:/);
-    expect(workflow).toMatch(/id: functions\n {8}continue-on-error: true\n {8}run: sabeel-ci ci-functions health\n/);
-    expect(workflow).toMatch(/id: web\n {8}continue-on-error: true\n {8}env:\n {10}GH_TOKEN: [^\n]*\n {8}run: sabeel-ci ci-hosting-smoke --live\n/);
+    expect(workflow).toMatch(/id: functions\n {8}continue-on-error: true\n {8}timeout-minutes: 15\n {8}run: sabeel-ci ci-functions health\n/);
+    expect(workflow).toMatch(/id: web\n {8}continue-on-error: true\n {8}timeout-minutes: 10\n {8}env:\n {10}GH_TOKEN: [^\n]*\n {8}run: sabeel-ci ci-hosting-smoke --live\n/);
     expect(workflow).toMatch(/if: always\(\)\n[\s\S]*run: sabeel-ci health-issue "functions=\$FUNCTIONS" "web=\$WEB"\n$/);
     expect(workflow.match(/continue-on-error/g)).toHaveLength(2);
+    expect(workflow).toMatch(/\n {4}timeout-minutes: 30\n/);
   });
 
   it('is the only scheduled check of production', () => {

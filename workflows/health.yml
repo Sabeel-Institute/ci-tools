@@ -5,14 +5,15 @@ name: Health
 # running function's runtime with no deploy of ours, so a function can stop
 # starting at any time. And the live web app must serve, byte for byte, the
 # build CI made of the commit its scripts are stamped with (ci-hosting-smoke
-# --live). Both run whatever the other finds. A run with a failure opens one
-# issue labelled `health`, or comments on the open one, and fails, and GitHub
-# emails a failed scheduled run to whoever last changed this schedule, the
-# owner, whose account commits the rendered workflows; a run that passes closes
-# the issue. It signs in to nothing and reads no one's data. The push
-# credentials are not checked here: that needs production's FCM sender identity
-# and Apple's key in a scheduled job, which no environment grants;
-# `sabeel-ci check-push` asks them by hand.
+# --live). Both run whatever the other finds, each under its own time limit:
+# functions that hang would otherwise use up the job's. A run with a failure
+# opens one issue labelled `health`, or comments on the open one, and fails,
+# and GitHub emails a failed scheduled run to whoever last changed this
+# schedule, the owner, whose account commits the rendered workflows; a run
+# that passes closes the issue. It signs in to nothing and reads no one's
+# data. The push credentials are not checked here: that needs production's FCM
+# sender identity and Apple's key in a scheduled job, which no environment
+# grants; `sabeel-ci check-push` asks them by hand.
 on:
   schedule:
     - cron: "37 */6 * * *"
@@ -45,10 +46,12 @@ jobs:
       - name: Every callable answers for itself
         id: functions
         continue-on-error: true
+        timeout-minutes: 15
         run: sabeel-ci ci-functions health
       - name: The live web app serves the build CI made
         id: web
         continue-on-error: true
+        timeout-minutes: 10
         env:
           GH_TOKEN: ${{ github.token }}
         run: sabeel-ci ci-hosting-smoke --live
